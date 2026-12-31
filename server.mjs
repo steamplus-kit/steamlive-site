@@ -1,0 +1,637 @@
+#!/usr/bin/env node
+'use strict';
+/**
+ * SteamLive · 公开促销聚合站
+ * ===========================================================================
+ * 零依赖 Node HTTP 服务（与 data-hub / mod-finder 同一套部署形态）：
+ *   数据：C:\sqlite-data\steamlive.sqlite（由 data-hub 的 steamlive-deals 源维护，只读）
+ *   形态：静态页面 + JSON API；页面在 /steamlive/ 前缀下运行，反代由 IIS 负责
+ *
+ * 用法：
+ *   node server.mjs [--port=19001] [--host=127.0.0.1] [--base=/steamlive]
+ *                   [--db=C:\sqlite-data\steamlive.sqlite] [--log=file]
+ *
+ * 路由：
+ *   GET /steamlive/                 首页
+ *   GET /steamlive/deals            折扣中心（筛选/排序/分页）
+ *   GET /steamlive/rank             排行榜（在线人数 / 折扣 / 评分 / 史低）
+ *   GET /steamlive/region           地区低价
+ *   GET /steamlive/locked           锁区游戏（国区未售 / 外区有价）
+ *   GET /steamlive/news             资讯（折扣汇总帖列表）
+ *   GET /steamlive/news/<slug>      资讯帖子详情（每篇独立链接，可分享；定时帖到期才可见）
+ *   GET /steamlive/game/<appid>     游戏详情（各区比价）
+ *   GET /steamlive/api/*            JSON
+ *   GET /steamlive/health           健康探针
+ *
+ * 纪律：
+ *   · 读不到数据就如实说「数据准备中」（503 + not_ready），绝不返回假数据。
+ *   · 请求期只读、只缓存（60s 内存），不写库、不改任何状态。
+ */
+
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import store from './lib/store.mjs';
+import * as news from './lib/news.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const argv = process.argv.slice(2);
+const flags = {};
+for (const a of argv) {
+    if (!a.startsWith('--')) continue;
+    const eq = a.indexOf('=');
+    if (eq > 0) flags[a.slice(2, eq)] = a.slice(eq + 1);
+    else flags[a.slice(2)] = true;
+}
+
+const PORT = Number(flags.port || process.env.STEAMLIVE_PORT || 19001);
+const HOST = String(flags.host || process.env.STEAMLIVE_HOST || '127.0.0.1');
+const BASE = normalizeBase(flags.base || process.env.STEAMLIVE_BASE || '/steamlive');
+const DB_FILE = String(flags.db || process.env.STEAMLIVE_DB || 'C:/sqlite-data/steamlive.sqlite');
+// 只读：锁区名单（region_blocked）与元数据（app）来自 data-hub 主库；缺失时锁区页自动降级
+const HUB_FILE = String(flags.hub || process.env.STEAMLIVE_HUB_DB || 'C:/sqlite-data/hub.sqlite');
+const LOG_FILE = flags.log || process.env.STEAMLIVE_LOG || null;
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const STARTED_AT = Date.now();
+const CACHE_TTL = Number(flags.cacheTtl || process.env.STEAMLIVE_CACHE_TTL || 60) * 1000;
+
+function normalizeBase(v) {
+    let s = String(v || '').trim();
+    if (!s.startsWith('/')) s = '/' + s;
+    if (s.length > 1 && s.endsWith('/')) s = s.slice(0, -1);
+    return s === '/' ? '' : s;
+}
+
+// ---------------------------------------------------------------------------
+// 日志
+// ---------------------------------------------------------------------------
+function log(line) {
+    const text = `[${new Date().toISOString()}] ${line}`;
+    console.log(text);
+    if (LOG_FILE) {
+        try { fs.appendFileSync(LOG_FILE, text + '\n'); } catch (e) { /* ignore */ }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 缓存（按 URL，默认 60s）—— stale-while-revalidate + 单飞后台刷新
+//   · 命中且未过期：直接返回内存里的结果（亚毫秒，不落库、不序列化重建）
+//   · 命中但已过期：先把旧值原样返回（用户不等待），后台 setImmediate 单飞重算一次后替换
+//     上一版过期后是「同步重算」—— 谁撞上过期谁等全量查询（regionOverview / 跨区聚合 1~4s）
+//   · 未命中：同步算一次放进缓存（正常流量下只有启动后首轮，且启动已有预热）
+// ---------------------------------------------------------------------------
+const cache = new Map();
+const cacheStats = { hits: 0, stale: 0, misses: 0, refreshes: 0, errors: 0 };
+let newsSchemaReady = false;
+function cached(key, fn) {
+    const hit = cache.get(key);
+    const now = Date.now();
+    if (hit) {
+        if (now - hit.at < CACHE_TTL) { cacheStats.hits += 1; return hit.value; }
+        cacheStats.stale += 1;
+        if (!hit.refreshing) {
+            hit.refreshing = true;
+            setImmediate(() => {
+                try {
+                    hit.value = fn();
+                    hit.at = Date.now();
+                    cacheStats.refreshes += 1;
+                } catch (e) {
+                    cacheStats.errors += 1;
+                    log(`cache refresh failed [${key}]: ${e && e.message || e}`);
+                } finally {
+                    hit.refreshing = false;
+                }
+            });
+        }
+        return hit.value;
+    }
+    cacheStats.misses += 1;
+    const value = fn();
+    cache.set(key, { at: now, value, refreshing: false });
+    if (cache.size > 400) {
+        const oldest = [...cache.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, 100);
+        for (const [k] of oldest) cache.delete(k);
+    }
+    return value;
+}
+
+// ---------------------------------------------------------------------------
+// 响应工具
+// ---------------------------------------------------------------------------
+function sendJson(req, res, status, obj) {
+    const body = Buffer.from(JSON.stringify(obj), 'utf8');
+    // 只有 200 才允许浏览器缓存；404/405/500/503 必须 no-store（否则错误会被缓存住）
+    sendBuffer(req, res, status, body, 'application/json; charset=utf-8', status === 200 ? 60 : 0);
+}
+
+function sendBuffer(req, res, status, body, type, cacheSeconds) {
+    const cc = cacheSeconds > 0
+        ? (type.startsWith('application/json')
+            ? `public, max-age=${cacheSeconds}, stale-while-revalidate=300`
+            : `public, max-age=${cacheSeconds}`)
+        : 'no-store';
+    const headers = {
+        'Content-Type': type,
+        'Cache-Control': cc,
+        'X-Content-Type-Options': 'nosniff',
+    };
+    const accept = String(req.headers['accept-encoding'] || '');
+    if (accept.includes('gzip') && body.length > 1024 && /json|javascript|css|html/.test(type)) {
+        const gz = zlib.gzipSync(body);
+        headers['Content-Encoding'] = 'gzip';
+        headers['Content-Length'] = gz.length;
+        res.writeHead(status, headers);
+        res.end(req.method === 'HEAD' ? undefined : gz);
+        return;
+    }
+    headers['Content-Length'] = body.length;
+    res.writeHead(status, headers);
+    res.end(req.method === 'HEAD' ? undefined : body);
+}
+
+// 模板缓存：按 mtime 失效，避免每个页面请求都读盘
+const tplCache = new Map();
+function loadTemplate(name) {
+    const file = path.join(PUBLIC_DIR, name);
+    let st;
+    try { st = fs.statSync(file); } catch (e) { return null; }
+    const hit = tplCache.get(name);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.html;
+    const html = fs.readFileSync(file, 'utf8');
+    tplCache.set(name, { mtimeMs: st.mtimeMs, size: st.size, html });
+    return html;
+}
+
+function htmlPage(req, res, name, opts = {}) {
+    const tpl = loadTemplate(name);
+    if (tpl === null) {
+        sendBuffer(req, res, 500, Buffer.from('template missing: ' + name), 'text/plain; charset=utf-8', 0);
+        return;
+    }
+    const html = tpl
+        .replace(/__BASE__/g, BASE + '/')
+        .replace(/__TITLE__/g, escapeHtml(opts.title || 'SteamLive 特惠雷达 · Steam 特惠排行、热卖折扣与地区低价'))
+        .replace(/__DESC__/g, escapeHtml(opts.desc || 'Steam 季节特卖活动、折扣排行、热卖打折、14 区低价对照与锁区游戏名单 —— 数据来自本地 data-hub'))
+        .replace(/__HEAD__/g, opts.head || '');
+    sendBuffer(req, res, opts.status || 200, Buffer.from(html, 'utf8'), 'text/html; charset=utf-8', 0);
+}
+
+function escapeHtml(s) {
+    return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// ---------------------------------------------------------------------------
+// 请求处理
+// ---------------------------------------------------------------------------
+function handle(req, res) {
+    const t0 = Date.now();
+    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    let pathname = decodeURIComponent(url.pathname);
+    if (!pathname.startsWith(BASE || '/')) {
+        // 反代未保留前缀时的兜底（IIS 规则写的是保留前缀，这里只是防御）
+        pathname = BASE + pathname;
+    }
+    const sub = BASE && pathname.startsWith(BASE) ? (pathname.slice(BASE.length) || '/') : pathname;
+    const route = sub === '' ? '/' : sub;
+
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+        sendJson(req, res, 405, { error: 'method_not_allowed' });
+        return;
+    }
+
+    const isPublicEdge = url.searchParams.get('public') === '1';
+    let db;
+    try {
+        // 缺文件不能交给 sqlite 去「创建一个空库」—— 那会让站点看起来就绪但全是空数据
+        if (!fs.existsSync(DB_FILE)) {
+            if (route === '/health') {
+                sendJson(req, res, 200, {
+                    ok: true, ready: false, base: BASE, ...(isPublicEdge ? {} : { db: DB_FILE }), reason: 'db_missing',
+                    uptimeSec: Math.round((Date.now() - STARTED_AT) / 1000),
+                });
+                return;
+            }
+            sendJson(req, res, 503, { error: 'db_unavailable', message: '读模型文件还不存在（抓取尚未运行过）' });
+            return;
+        }
+        db = store.open(DB_FILE);
+        store.openHub(HUB_FILE);
+    } catch (e) {
+        log(`DB open failed: ${e.message}`);
+        sendJson(req, res, 503, { error: 'db_unavailable', message: '读模型打不开（抓取未运行过？）' });
+        return;
+    }
+    const ready = store.ready(db);
+    if (ready && !newsSchemaReady) {
+        // 资讯帖子表是幂等 DDL：站点启动时补建一次（--noWarm 模式下也要保证 /api/news 可用）
+        try { news.ensureNewsSchema(db); newsSchemaReady = true; } catch (e) { /* 缺表时资讯接口退化为空列表 */ }
+    }
+
+    // ---- 健康探针（永不被缓存） ----
+    if (route === '/health') {
+        let meta = {};
+        let counts = {};
+        if (ready) {
+            try {
+                meta = store.readMeta(db);
+                const row = db.prepare('SELECT (SELECT COUNT(*) FROM game) games, (SELECT COUNT(*) FROM price) prices').get();
+                counts = { games: row.games, prices: row.prices };
+                const ps = news.postStats(db);
+                if (ps) { counts.posts = ps.published; counts.postsScheduled = ps.scheduled; }
+                // 首页「免费游戏 / 即将上线」两栏的数据量（读模型 free_game / upcoming 表；老库缺表时不报） 
+                try {
+                    counts.free = db.prepare('SELECT COUNT(*) c FROM free_game').get().c;
+                    counts.upcoming = db.prepare('SELECT COUNT(*) c FROM upcoming').get().c;
+                } catch (e) { /* 缺表忽略 */ }
+                try {
+                    const hub = store.openHub(HUB_FILE);
+                    if (hub) counts.locked = hub.prepare('SELECT COUNT(*) c FROM region_blocked').get().c;
+                } catch (e) { /* 锁区计数缺失不影响探针 */ }
+            } catch (e) { /* ignore */ }
+        }
+        sendJson(req, res, 200, {
+            ok: true,
+            ready,
+            base: BASE,
+            uptimeSec: Math.round((Date.now() - STARTED_AT) / 1000),
+            ...(isPublicEdge ? {} : { db: DB_FILE }),
+            lastRun: meta.last_run_iso || null,
+            counts,
+            cache: {
+                entries: cache.size,
+                ttlSec: Math.round(CACHE_TTL / 1000),
+                ...cacheStats,
+                warmDone: warmState.done,
+                warmMs: warmState.ms || null,
+            },
+        });
+        log(`200 ${route} ${Date.now() - t0}ms`);
+        return;
+    }
+
+    // ---- 静态资源 ----
+    if (route.startsWith('/assets/')) {
+        serveStatic(req, res, route, t0);
+        return;
+    }
+
+    // ---- API ----
+    if (route.startsWith('/api/')) {
+        if (!ready) {
+            sendJson(req, res, 503, { error: 'not_ready', message: '数据准备中：等待 steamlive-deals 首次抓取完成' });
+            log(`503 ${route} ${Date.now() - t0}ms (not ready)`);
+            return;
+        }
+        try {
+            const payload = api(route, url.searchParams, db);
+            if (payload === undefined) {
+                sendJson(req, res, 404, { error: 'not_found', route });
+            } else {
+                sendJson(req, res, 200, payload);
+            }
+        } catch (e) {
+            log(`500 ${route} ${e && e.stack ? e.stack : e}`);
+            sendJson(req, res, 500, { error: 'internal', message: String(e && e.message || e) });
+        }
+        log(`api ${route} ${Date.now() - t0}ms`);
+        return;
+    }
+
+    // ---- 页面 ----
+    if (route === '/' || route === '/index.html') {
+        htmlPage(req, res, 'index.html', { status: ready ? 200 : 200 });
+        log(`200 ${route} ${Date.now() - t0}ms`);
+        return;
+    }
+    if (route === '/deals' || route === '/deals.html') { htmlPage(req, res, 'deals.html'); log(`200 ${route}`); return; }
+    if (route === '/rank' || route === '/rank.html') { htmlPage(req, res, 'rank.html'); log(`200 ${route}`); return; }
+    if (route === '/region' || route === '/region.html') { htmlPage(req, res, 'region.html'); log(`200 ${route}`); return; }
+    if (route === '/fx' || route === '/fx.html') {
+        htmlPage(req, res, 'fx.html', {
+            title: '汇率换算与报价评估 · SteamLive',
+            desc: 'Steam 多币种汇率换算：即期中间价 + Steam 参考价双锚点、充值报价公平性评估、全币种看板与本区折算快照',
+        });
+        log(`200 ${route}`);
+        return;
+    }
+    if (route === '/locked' || route === '/locked.html') {
+        htmlPage(req, res, 'locked.html', {
+            title: '锁区游戏 · 国区未售与外区价格 · SteamLive',
+            desc: 'Steam 国区未售（锁区）游戏名单：国区不可购 / 已停售 / 区域变体，附外区实时价格对照',
+        });
+        log(`200 ${route}`);
+        return;
+    }
+    if (route === '/news' || route === '/news/' || route === '/news.html') {
+        htmlPage(req, res, 'news.html', {
+            title: '特惠资讯 · 折扣汇总帖 · SteamLive',
+            desc: 'Steam 特卖折扣汇总：每周自动整理的折扣游戏清单、冬促盘点与史低精选，帖子可直达 Steam 商店',
+        });
+        log(`200 ${route}`);
+        return;
+    }
+    const nm = route.match(/^\/news\/([a-z0-9][a-z0-9-]{1,80})\/?$/);
+    if (nm) {
+        const slug = nm[1];
+        let post = null;
+        if (ready) {
+            try { post = news.getPost(db, slug); } catch (e) { post = null; }
+        }
+        if (!post) {
+            htmlPage(req, res, 'post.html', {
+                status: 404,
+                title: '帖子不存在或尚未到发布时间 · SteamLive 资讯',
+                desc: '这篇折扣汇总帖不存在，或还未到定时发布时间',
+                head: '<meta name="sl-missing" content="1"><meta name="robots" content="noindex">',
+            });
+            log(`404 ${route}`);
+            return;
+        }
+        const pageUrl = `${BASE}/news/${post.slug}`;
+        const desc = post.subtitle || post.excerpt || post.title;
+        const cover = post.cover ? `<meta property="og:image" content="${escapeHtml(post.cover)}">` : '';
+        htmlPage(req, res, 'post.html', {
+            title: `${post.title} · SteamLive 资讯`,
+            desc,
+            head: `<meta name="sl-slug" content="${escapeHtml(post.slug)}">`
+                + `<link rel="canonical" href="${escapeHtml(pageUrl)}">`
+                + `<meta property="og:type" content="article">`
+                + `<meta property="og:title" content="${escapeHtml(post.title)}">`
+                + `<meta property="og:description" content="${escapeHtml(desc)}">`
+                + `${cover}`,
+        });
+        log(`200 ${route} ${Date.now() - t0}ms`);
+        return;
+    }
+    const gm = route.match(/^\/game\/(\d{1,12})\/?$/);
+    if (gm) {
+        let title = null;
+        let desc = null;
+        if (ready) {
+            try {
+                const g = store.game(db, Number(gm[1]));
+                if (g) {
+                    title = `${g.title} · 全区价格与折扣 · SteamLive`;
+                    desc = g.shortDesc || `${g.title} 在 Steam 各区的现价、折扣与史低`;
+                }
+            } catch (e) { /* ignore */ }
+        }
+        htmlPage(req, res, 'game.html', {
+            title,
+            desc,
+            head: `<meta name="sl-appid" content="${gm[1]}">`,
+        });
+        log(`200 ${route} ${Date.now() - t0}ms`);
+        return;
+    }
+
+    sendBuffer(req, res, 404, Buffer.from('404 — ' + route, 'utf8'), 'text/plain; charset=utf-8', 0);
+    log(`404 ${route}`);
+}
+
+function api(route, qs, db) {
+    const region = qs.get('region') || 'cn';
+    if (route === '/api/meta') {
+        return cached('meta', () => {
+            const meta = store.readMeta(db);
+            return {
+                lastRun: meta.last_run_iso || null,
+                stats: safeParse(meta.stats),
+                regions: store.listRegions(db),
+                overview: store.regionOverview(db),
+            };
+        });
+    }
+    if (route === '/api/home') {
+        return cached('home:' + region, () => {
+            const h = store.home(db, { region });
+            let latestNews = [];
+            try { latestNews = news.latestPosts(db, Date.now(), 3); } catch (e) { latestNews = []; }
+            return { ...h, news: latestNews };
+        });
+    }
+    if (route === '/api/news') {
+        const opts = {
+            page: Math.max(1, Number(qs.get('page')) || 1),
+            size: Math.max(1, Math.min(30, Number(qs.get('size')) || 12)),
+            category: (qs.get('category') || '').slice(0, 24),
+        };
+        return cached('news:' + JSON.stringify(opts), () => news.listPosts(db, { ...opts, now: Date.now() }));
+    }
+    const pm = route.match(/^\/api\/news\/([a-z0-9][a-z0-9-]{1,80})$/);
+    if (pm) {
+        const slug = pm[1];
+        const post = cached('post:' + slug, () => news.getPost(db, slug, { now: Date.now() }) || null);
+        return post || undefined;
+    }
+    if (route === '/api/deals') {
+        const opts = {
+            region,
+            minDiscount: qs.get('minDiscount') || 0,
+            q: (qs.get('q') || '').slice(0, 60),
+            genre: (qs.get('genre') || '').slice(0, 20),
+            maxPrice: qs.get('maxPrice') || null,
+            minRating: qs.get('minRating') || null,
+            sort: qs.get('sort') || 'hot',
+            page: qs.get('page') || 1,
+            size: qs.get('size') || 60,
+        };
+        const key = 'deals:' + JSON.stringify(opts);
+        return cached(key, () => store.deals(db, opts));
+    }
+    if (route === '/api/rank') {
+        const opts = {
+            region,
+            type: qs.get('type') || 'players',
+            limit: qs.get('limit') || 50,
+        };
+        return cached('rank:' + JSON.stringify(opts), () => store.rank(db, opts));
+    }
+    if (route === '/api/regions') {
+        return cached('regions', () => ({ items: store.regionOverview(db), regions: store.listRegions(db) }));
+    }
+    if (route === '/api/fx') {
+        // 站点抓取阶段（02:30 / 12:30）折算人民币用的汇率快照：1 单位外币 = 多少人民币（缺项不补 0）
+        return cached('fx', () => {
+            let items = [];
+            try {
+                items = db.prepare('SELECT ccy, cny_per_unit, updated_at FROM fx ORDER BY cny_per_unit DESC').all()
+                    .map((r) => ({ ccy: r.ccy, cnyPerUnit: r.cny_per_unit, updatedAt: r.updated_at ?? null }));
+            } catch (e) { items = []; }
+            return {
+                items,
+                updatedAt: items.length ? Math.max(...items.map((x) => x.updatedAt || 0)) || null : null,
+            };
+        });
+    }
+    if (route === '/api/region-lows') {
+        const base = qs.get('base') || region;
+        const limit = qs.get('limit') || 24;
+        return cached('rlows:' + base + ':' + limit, () => store.regionLowlights(db, { base, limit }));
+    }
+    const gm = route.match(/^\/api\/game\/(\d{1,12})$/);
+    if (gm) {
+        return cached('game:' + gm[1], () => {
+            const g = store.game(db, Number(gm[1]));
+            if (!g) return { error: 'not_found', appid: Number(gm[1]) };
+            return g;
+        });
+    }
+    if (route === '/api/locked') {
+        const opts = {
+            q: (qs.get('q') || '').slice(0, 60),
+            category: (qs.get('category') || '').slice(0, 24),
+            genre: (qs.get('genre') || '').slice(0, 20),
+            sort: qs.get('sort') || 'price',
+            priced: qs.get('priced') === '1' ? '1' : '',
+            page: qs.get('page') || 1,
+            size: qs.get('size') || 24,
+        };
+        return cached('locked:' + JSON.stringify(opts), () => store.locked(db, opts));
+    }
+    if (route === '/api/search') {
+        const q = (qs.get('q') || '').trim().slice(0, 40);
+        if (!q) return { items: [] };
+        const rows = db.prepare(`SELECT p.appid, g.name, g.name_cn, p.price_cny, p.discount_pct, g.header
+            FROM game g LEFT JOIN price p ON p.appid=g.appid AND p.region=?
+            WHERE g.name LIKE ? OR g.name_cn LIKE ? ORDER BY g.review_count DESC LIMIT 20`)
+            .all(store.normalizeRegion(region), `%${q}%`, `%${q}%`);
+        return { q, items: rows };
+    }
+    return undefined;
+}
+
+function safeParse(s) {
+    try { return JSON.parse(s); } catch (e) { return null; }
+}
+
+function serveStatic(req, res, route, t0) {
+    const rel = route.replace(/^\/+/, '');
+    const file = path.join(PUBLIC_DIR, rel);
+    if (!file.startsWith(PUBLIC_DIR)) {
+        sendBuffer(req, res, 403, Buffer.from('forbidden', 'utf8'), 'text/plain; charset=utf-8', 0);
+        return;
+    }
+    fs.readFile(file, (err, buf) => {
+        if (err) {
+            sendBuffer(req, res, 404, Buffer.from('404', 'utf8'), 'text/plain; charset=utf-8', 0);
+            return;
+        }
+        const ext = path.extname(file).toLowerCase();
+        const type = {
+            '.css': 'text/css; charset=utf-8',
+            '.js': 'text/javascript; charset=utf-8',
+            '.svg': 'image/svg+xml',
+            '.png': 'image/png',
+            '.jpg': 'image/jpeg',
+            '.webp': 'image/webp',
+            '.ico': 'image/x-icon',
+            '.woff2': 'font/woff2',
+            '.json': 'application/json; charset=utf-8',
+        }[ext] || 'application/octet-stream';
+        const cacheSeconds = ext === '.css' || ext === '.js' ? 300 : 3600;
+        sendBuffer(req, res, 200, buf, type, cacheSeconds);
+        log(`200 ${route} ${Date.now() - t0}ms`);
+    });
+}
+
+// ---------------------------------------------------------------------------
+// 启动预热：把首页 / 折扣中心 / 排行榜 / 地区低价 / 锁区页 首屏要的 API 提前算进缓存
+//   · 逐个 setImmediate 串行执行，不阻塞事件循环，启动后第一批请求也直接命中内存缓存
+//   · 只在启动时跑一次（不是请求期）；--noWarm=1 / STEAMLIVE_NO_WARM=1 可关闭（测试用）
+//   · 启动时顺带 ensureIndexes：幂等建覆盖索引 ix_price_disc_min（缺索引时跨区聚合要 1.2s+）
+// ---------------------------------------------------------------------------
+const NO_WARM = flags.noWarm === true || flags.noWarm === '1' || process.env.STEAMLIVE_NO_WARM === '1';
+const warmState = { done: false, tasks: 0, total: 0, ms: null };
+
+function warmList() {
+    return [
+        ['/api/meta', {}],
+        ['/api/home', { region: 'cn' }],
+        ['/api/region-lows', { base: 'cn', limit: '24' }],
+        ['/api/locked', { sort: 'discount', page: '1', size: '36', priced: '1' }],
+        ['/api/locked', { sort: 'price', page: '1', size: '48' }],
+        ['/api/deals', { region: 'cn', sort: 'discount', page: '1', size: '60' }],
+        ['/api/rank', { region: 'cn', type: 'players', limit: '100' }],
+        ['/api/rank', { region: 'cn', type: 'discount', limit: '100' }],
+        ['/api/rank', { region: 'cn', type: 'rating', limit: '100' }],
+        ['/api/rank', { region: 'cn', type: 'low', limit: '100' }],
+        ['/api/regions', {}],
+        ['/api/fx', {}],
+        ['/api/news', { page: '1', size: '12' }],
+    ];
+}
+
+function startWarm() {
+    if (NO_WARM || !fs.existsSync(DB_FILE)) { warmState.done = true; return; }
+    const t0 = Date.now();
+    try {
+        const db = store.open(DB_FILE);
+        store.openHub(HUB_FILE);
+        if (!store.ready(db)) { warmState.done = true; return; }
+        store.ensureIndexes(db);
+        news.ensureNewsSchema(db);
+    } catch (e) {
+        log(`warmup: db open failed: ${e && e.message || e}`);
+        warmState.done = true;
+        return;
+    }
+    const tasks = warmList();
+    warmState.total = tasks.length;
+    let i = 0;
+    const step = () => {
+        if (i >= tasks.length) {
+            warmState.done = true;
+            warmState.ms = Date.now() - t0;
+            log(`warmup done: ${tasks.length} tasks in ${warmState.ms}ms`);
+            return;
+        }
+        const [route, paramsObj] = tasks[i++];
+        const ts = Date.now();
+        try {
+            api(route, new URLSearchParams(paramsObj), store.open(DB_FILE));
+            log(`warmup ${route} ${JSON.stringify(paramsObj)} ${Date.now() - ts}ms`);
+        } catch (e) {
+            log(`warmup failed ${route}: ${e && e.message || e}`);
+        }
+        warmState.tasks = i;
+        setImmediate(step);
+    };
+    setImmediate(step);
+}
+
+// ---------------------------------------------------------------------------
+// 启动
+// ---------------------------------------------------------------------------
+const server = http.createServer((req, res) => {
+    try {
+        handle(req, res);
+    } catch (e) {
+        log(`unhandled: ${e && e.stack ? e.stack : e}`);
+        try {
+            res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('internal error');
+        } catch (e2) { /* ignore */ }
+    }
+});
+server.keepAliveTimeout = 65000;
+server.requestTimeout = 120000;
+
+server.listen(PORT, HOST, () => {
+    log(`SteamLive listening on http://${HOST}:${PORT}${BASE || '/'}  db=${DB_FILE}`);
+    startWarm();
+});
+
+for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.on(sig, () => {
+        log(`received ${sig}, shutting down`);
+        server.close(() => process.exit(0));
+        setTimeout(() => process.exit(0), 3000);
+    });
+}

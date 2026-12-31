@@ -1,0 +1,1994 @@
+/* ===========================================================================
+   SteamLive · 前端（零依赖，原生 DOM）
+   页面通过 <body data-page="home|deals|rank|region|locked|game"> 选择渲染器。
+   所有文案经 esc() 转义再拼 HTML —— 数据来自第三方（Steam 名称/简介），不能直接 innerHTML。
+   =========================================================================== */
+'use strict';
+
+const BASE = new URL(document.baseURI).pathname.replace(/\/$/, '');
+const PAGE = document.body.dataset.page || 'home';
+const REGION_KEY = 'sl.region';
+const THEME_KEY = 'sl.theme';
+const SKIN_KEY = 'sl.skin';
+// 站点主题（与明暗模式独立组合）：steam = 原版默认主题（app.css）；cyber = 赛博朋克（theme.css，按需启用）；aurora = 极光夜航（skins.css）
+const SKINS = [
+  { id: 'steam', name: 'Steam 经典', desc: '原版深蓝玻璃 · 默认主题', colors: ['#1b2838', '#66c0f4', '#a4d007'], thumb: 'assets/skins/steam.svg' },
+  { id: 'cyber', name: '赛博朋克', desc: '墨黑 × 信号黄 × 电光青', colors: ['#0b0c0d', '#ffef00', '#00f0ff'], thumb: 'assets/skins/cyber.svg' },
+  { id: 'aurora', name: '极光夜航', desc: '青绿极光 · 圆角玻璃', colors: ['#06111c', '#5eead4', '#a78bfa'], thumb: 'assets/skins/aurora.svg' },
+];
+const SKIN_THEME_COLOR = {
+  steam: { dark: '#0c1019', light: '#f3f7fc' },
+  cyber: { dark: '#08090a', light: '#f1f1ed' },
+  aurora: { dark: '#06111c', light: '#eef6f5' },
+};
+
+function currentTheme() {
+  return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+}
+function currentSkin() {
+  const s = document.documentElement.getAttribute('data-skin') || 'steam';
+  return SKINS.some((x) => x.id === s) ? s : 'steam';
+}
+// 赛博朋克样式表默认 media="not all"，切到 cyber 时才启用；其它主题完全不加载其规则
+function applyCyberCss(skin) {
+  const l = document.getElementById('sl-cyber-css');
+  if (l) l.setAttribute('media', skin === 'cyber' ? 'all' : 'not all');
+}
+function syncThemeUi() {
+  const t = currentTheme();
+  const s = currentSkin();
+  const m = document.querySelector('meta[name="theme-color"]');
+  if (m) m.setAttribute('content', (SKIN_THEME_COLOR[s] || SKIN_THEME_COLOR.steam)[t]);
+  $$('.sp-seg-btn').forEach((b) => {
+    const on = b.dataset.themeSet === t;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  $$('.skin-card').forEach((c) => {
+    const on = c.dataset.skin === s;
+    c.classList.toggle('on', on);
+    c.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  const btn = $('#sl-skin');
+  if (btn) {
+    const sk = SKINS.find((x) => x.id === s) || SKINS[0];
+    const label = `主题设置（当前：${sk.name} · ${t === 'light' ? '亮色' : '暗色'}）`;
+    btn.setAttribute('title', label);
+    btn.setAttribute('aria-label', label);
+  }
+}
+function setTheme(t) {
+  const theme = t === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', theme);
+  try { localStorage.setItem(THEME_KEY, theme); } catch (e) { /* 隐私模式 / 禁用存储时忽略，仅本次会话生效 */ }
+  syncThemeUi();
+}
+function slToast(msg) {
+  let el = $('#sl-toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'sl-toast';
+    el.className = 'site-toast';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  requestAnimationFrame(() => el.classList.add('show'));
+  clearTimeout(slToast._t);
+  slToast._t = setTimeout(() => el.classList.remove('show'), 1800);
+}
+function setSkin(s) {
+  const skin = SKINS.some((x) => x.id === s) ? s : 'steam';
+  const prev = currentSkin();
+  document.documentElement.setAttribute('data-skin', skin);
+  applyCyberCss(skin);
+  try { localStorage.setItem(SKIN_KEY, skin); } catch (e) { /* 同上 */ }
+  syncThemeUi();
+  if (prev !== skin) slToast(`已切换主题：${(SKINS.find((x) => x.id === skin) || SKINS[0]).name}`);
+}
+// 主题设置浮层（调色板按钮 → 明暗模式 + 站点主题卡片）
+function initSkinPicker() {
+  const btn = $('#sl-skin');
+  if (!btn) return;
+  const moon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.2 14.2A8.4 8.4 0 0 1 9.8 3.8a8.4 8.4 0 1 0 10.4 10.4Z"/></svg>';
+  const sun = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.4 4.4 6 6m12 12 1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.4 19.6 6 18M18 6l1.6-1.6"/></svg>';
+  const panel = document.createElement('div');
+  panel.className = 'skin-panel';
+  panel.id = 'sl-skin-panel';
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-label', '主题设置');
+  panel.hidden = true;
+  panel.innerHTML = `
+    <div class="sp-row"><span class="sp-title">主题设置</span><span class="sp-hint">自动记忆</span></div>
+    <div class="sp-mode-row">
+      <span class="sp-label">明暗模式</span>
+      <div class="sp-seg" role="group" aria-label="明暗模式">
+        <button type="button" class="sp-seg-btn" data-theme-set="dark">${moon}暗色</button>
+        <button type="button" class="sp-seg-btn" data-theme-set="light">${sun}亮色</button>
+      </div>
+    </div>
+    <div class="sp-divider"></div>
+    <div class="sp-row"><span class="sp-title">站点主题</span><span class="sp-hint">切换后立即生效</span></div>
+    <div class="sp-grid">${SKINS.map((s) => `
+      <button type="button" class="skin-card" data-skin="${esc(s.id)}" aria-pressed="false" title="${esc(s.name)} · ${esc(s.desc)}">
+        <span class="skin-thumb"><img src="${esc(s.thumb)}" alt="" width="160" height="90"></span>
+        <span class="skin-meta"><span class="skin-name">${esc(s.name)}</span><span class="skin-dots">${s.colors.map((c) => `<i style="--c:${esc(c)}"></i>`).join('')}</span></span>
+        <span class="skin-check" aria-hidden="true">✓</span>
+      </button>`).join('')}</div>
+    <div class="sp-foot">选择会保存在本机，不上传 · 明暗模式与站点主题可独立组合</div>`;
+  document.body.appendChild(panel);
+
+  let open = false;
+  const place = () => {
+    const r = btn.getBoundingClientRect();
+    const pw = panel.offsetWidth || 344;
+    const ph = panel.offsetHeight || 320;
+    let left = r.right - pw;
+    left = Math.max(10, Math.min(left, window.innerWidth - pw - 10));
+    let top = r.bottom + 10;
+    if (top + ph > window.innerHeight - 10) top = Math.max(10, r.top - ph - 10);
+    panel.style.left = `${Math.round(left)}px`;
+    panel.style.top = `${Math.round(top)}px`;
+  };
+  const setOpen = (v) => {
+    open = v;
+    panel.hidden = !v;
+    btn.setAttribute('aria-expanded', v ? 'true' : 'false');
+    if (v) {
+      syncThemeUi();
+      place();
+      const cur = panel.querySelector('.skin-card.on') || panel.querySelector('button');
+      if (cur) cur.focus({ preventScroll: true });
+    }
+  };
+  btn.addEventListener('click', (e) => { e.stopPropagation(); setOpen(!open); });
+  panel.addEventListener('click', (e) => {
+    const tb = e.target.closest('[data-theme-set]');
+    if (tb) { setTheme(tb.dataset.themeSet); return; }
+    const card = e.target.closest('.skin-card');
+    if (card) setSkin(card.dataset.skin);
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!open) return;
+    if (panel.contains(e.target) || btn.contains(e.target)) return;
+    setOpen(false);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !open) return;
+    setOpen(false);
+    btn.focus();
+  });
+  window.addEventListener('resize', () => { if (open) place(); });
+  window.addEventListener('scroll', () => { if (open) place(); }, true);
+  // 首屏兜底：<head> 脚本已提前套用，这里确保样式表开关一致（避免 bfcache 恢复时错位）
+  applyCyberCss(currentSkin());
+}
+
+const NAV = [
+  { href: '', label: '首页', key: 'home' },
+  { href: 'deals', label: '折扣中心', key: 'deals' },
+  { href: 'rank', label: '排行榜', key: 'rank' },
+  { href: 'region', label: '地区低价', key: 'region' },
+  { href: 'locked', label: '锁区游戏', key: 'locked' },
+  { href: 'news', label: '资讯', key: 'news' },
+];
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// ---------------------------------------------------------------------------
+// 国旗（内联 SVG，viewBox 0 0 64 48）—— 参考 steam-personal-calendar 的 FLAGS 绘法。
+// Windows 浏览器不渲染 emoji 国旗（🇨🇳 会退化成字母「CN」），所以地区选择 / 地区卡统一用 SVG。
+// 键 = 旗帜代码（多数与币种同码：CNY=中国、USD=美国、TRY=土耳其、ARS=阿根廷…）。
+// ---------------------------------------------------------------------------
+const FLAG_SVG = {
+  CNY: '<svg viewBox="0 0 64 48"><path fill="#de2910" d="M0 0h64v48H0z"/><polygon fill="#ffde00" points="10.67,4.80 12.28,9.78 17.51,9.78 13.28,12.85 14.90,17.82 10.67,14.75 6.43,17.82 8.05,12.85 3.82,9.78 9.05,9.78"/><polygon fill="#ffde00" points="19.34,6.14 20.42,4.77 19.44,3.32 21.08,3.92 22.15,2.54 22.09,4.29 23.73,4.88 22.06,5.36 22.00,7.11 21.02,5.66"/><polygon fill="#ffde00" points="23.23,9.98 24.78,9.19 24.51,7.46 25.74,8.69 27.29,7.90 26.51,9.45 27.74,10.68 26.02,10.42 25.23,11.97 24.95,10.25"/><polygon fill="#ffde00" points="23.32,16.07 25.06,16.06 25.59,14.40 26.14,16.06 27.88,16.05 26.47,17.08 27.02,18.74 25.60,17.72 24.20,18.75 24.73,17.09"/><polygon fill="#ffde00" points="19.55,19.99 21.14,20.70 22.31,19.41 22.13,21.14 23.72,21.85 22.01,22.21 21.83,23.95 20.96,22.44 19.26,22.80 20.42,21.50"/></svg>',
+  HKD: '<svg viewBox="0 0 64 48"><path fill="#de2910" d="M0 0h64v48H0z"/><g fill="#fff" transform="translate(32 24)"><ellipse cx="0" cy="-6.6" rx="2.5" ry="5.8"/><ellipse cx="0" cy="-6.6" rx="2.5" ry="5.8" transform="rotate(72)"/><ellipse cx="0" cy="-6.6" rx="2.5" ry="5.8" transform="rotate(144)"/><ellipse cx="0" cy="-6.6" rx="2.5" ry="5.8" transform="rotate(216)"/><ellipse cx="0" cy="-6.6" rx="2.5" ry="5.8" transform="rotate(288)"/></g><g fill="#de2910"><circle cx="32" cy="14.6" r="0.9"/><circle cx="40.5" cy="21.0" r="0.9"/><circle cx="37.3" cy="30.8" r="0.9"/><circle cx="26.7" cy="30.8" r="0.9"/><circle cx="23.5" cy="21.0" r="0.9"/></g></svg>',
+  TWD: '<svg viewBox="0 0 64 48"><path fill="#fe0000" d="M0 0h64v48H0z"/><path fill="#000095" d="M0 0h28v20H0z"/><circle cx="14" cy="10" r="5" fill="#fff"/></svg>',
+  USD: '<svg viewBox="0 0 64 48"><path fill="#b22234" d="M0 0h64v48H0z"/><path stroke="#fff" stroke-width="4" d="M0 8h64M0 16h64M0 24h64M0 32h64M0 40h64"/><path fill="#3c3b6e" d="M0 0h28v20H0z"/></svg>',
+  RUB: '<svg viewBox="0 0 64 48"><path fill="#fff" d="M0 0h64v16H0z"/><path fill="#0039a6" d="M0 16h64v12H0z"/><path fill="#d52b1e" d="M0 32h64v16H0z"/></svg>',
+  UAH: '<svg viewBox="0 0 64 48"><path fill="#0057b7" d="M0 0h64v24H0z"/><path fill="#ffd700" d="M0 24h64v24H0z"/></svg>',
+  KZT: '<svg viewBox="0 0 64 48"><path fill="#00afca" d="M0 0h64v48H0z"/><circle cx="32" cy="24" r="8" fill="#ffd700"/></svg>',
+  TRY: '<svg viewBox="0 0 64 48"><path fill="#e30a17" d="M0 0h64v48H0z"/><circle cx="26" cy="24" r="10" fill="#fff"/><circle cx="30" cy="24" r="8" fill="#e30a17"/><circle cx="40" cy="24" r="4" fill="#fff"/></svg>',
+  ARS: '<svg viewBox="0 0 64 48"><path fill="#74acdf" d="M0 0h64v16H0zm0 32h64v16H0z"/><path fill="#fff" d="M0 16h64v16H0z"/><circle cx="32" cy="24" r="4" fill="#f6b40e"/></svg>',
+  BRL: '<svg viewBox="0 0 64 48"><path fill="#009b3a" d="M0 0h64v48H0z"/><path fill="#ffdf00" d="M32 8l20 16-20 16L12 24z"/><circle cx="32" cy="24" r="8" fill="#002776"/></svg>',
+  INR: '<svg viewBox="0 0 64 48"><path fill="#ff9933" d="M0 0h64v16H0z"/><path fill="#fff" d="M0 16h64v16H0z"/><path fill="#138808" d="M0 32h64v16H0z"/><circle cx="32" cy="24" r="4" fill="none" stroke="#000080" stroke-width="2"/></svg>',
+  IDR: '<svg viewBox="0 0 64 48"><path fill="#ce1126" d="M0 0h64v24H0z"/><path fill="#fff" d="M0 24h64v24H0z"/></svg>',
+  VND: '<svg viewBox="0 0 64 48"><path fill="#da251d" d="M0 0h64v48H0z"/><path fill="#ff0" d="M32 12l4 12h12l-10 7 4 11-10-7-10 7 4-11-10-7h12z"/></svg>',
+  PHP: '<svg viewBox="0 0 64 48"><path fill="#0038a8" d="M16 0h48v24H16z"/><path fill="#ce1126" d="M16 24h48v24H16z"/><path fill="#fff" d="M0 0l24 24L0 48z"/></svg>',
+  JPY: '<svg viewBox="0 0 64 48"><path fill="#fff" d="M0 0h64v48H0z"/><circle cx="32" cy="24" r="10" fill="#bc002d"/></svg>',
+  EUR: '<svg viewBox="0 0 64 48"><path fill="#003399" d="M0 0h64v48H0z"/><circle cx="32" cy="24" r="12" fill="none" stroke="#ffcc00" stroke-width="4" stroke-dasharray="1 5"/></svg>',
+  GBP: '<svg viewBox="0 0 64 48"><path fill="#012169" d="M0 0h64v48H0z"/><path stroke="#fff" stroke-width="10" d="M0 0l64 48M64 0L0 48"/><path stroke="#c8102e" stroke-width="5" d="M0 0l64 48M64 0L0 48"/><path stroke="#fff" stroke-width="14" d="M32 0v48M0 24h64"/><path stroke="#c8102e" stroke-width="8" d="M32 0v48M0 24h64"/></svg>',
+  KRW: '<svg viewBox="0 0 64 48"><path fill="#fff" d="M0 0h64v48H0z"/><path fill="#cd2e3a" d="M32 14a10 10 0 010 20 10 10 0 010-20z"/><path fill="#0047a0" d="M32 34a10 10 0 010-20 10 10 0 010 20z"/></svg>',
+  AUD: '<svg viewBox="0 0 64 48"><path fill="#012169" d="M0 0h64v48H0z"/><path stroke="#fff" stroke-width="6" d="M0 0l28 20M28 0L0 20"/><path stroke="#c8102e" stroke-width="3" d="M0 0l28 20M28 0L0 20"/><circle cx="48" cy="24" r="4" fill="#fff"/></svg>',
+  CAD: '<svg viewBox="0 0 64 48"><path fill="#ff0000" d="M0 0h16v48H0zm48 0h16v48H48z"/><path fill="#fff" d="M16 0h32v48H16z"/><path fill="#ff0000" d="M32 10l4 10h8l-6 5 2 9-8-5-8 5 2-9-6-5h8z"/></svg>',
+  SGD: '<svg viewBox="0 0 64 48"><path fill="#ef3340" d="M0 0h64v24H0z"/><path fill="#fff" d="M0 24h64v24H0z"/><circle cx="16" cy="12" r="6" fill="#fff"/><circle cx="18" cy="12" r="5" fill="#ef3340"/></svg>',
+  MXN: '<svg viewBox="0 0 64 48"><path fill="#006847" d="M0 0h21v48H0z"/><path fill="#fff" d="M21 0h22v48H21z"/><path fill="#ce1126" d="M43 0h21v48H43z"/><circle cx="32" cy="24" r="4" fill="#8c6b2d"/></svg>',
+  THB: '<svg viewBox="0 0 64 48"><path fill="#a51931" d="M0 0h64v8H0zm0 40h64v8H0z"/><path fill="#fff" d="M0 8h64v8H0zm0 32h64v8H0z"/><path fill="#2d2a4a" d="M0 16h64v16H0z"/></svg>',
+  MYR: '<svg viewBox="0 0 64 48"><path fill="#cc0001" d="M0 0h64v48H0z"/><path stroke="#fff" stroke-width="3" d="M0 6h64M0 12h64M0 18h64M0 24h64M0 30h64M0 36h64M0 42h64"/><path fill="#010066" d="M0 0h28v24H0z"/><circle cx="12" cy="12" r="6" fill="#fc0"/></svg>',
+  CHF: '<svg viewBox="0 0 64 48"><path fill="#d52b1e" d="M0 0h64v48H0z"/><path fill="#fff" d="M26 10h12v10h10v12H38v10H26V32H16V20h10z"/></svg>',
+  PLN: '<svg viewBox="0 0 64 48"><path fill="#fff" d="M0 0h64v24H0z"/><path fill="#dc143c" d="M0 24h64v24H0z"/></svg>',
+  ZAR: '<svg viewBox="0 0 64 48"><path fill="#e03c31" d="M0 0h64v24H0z"/><path fill="#001489" d="M0 24h64v24H0z"/><path fill="#007749" d="M0 0l24 24L0 48z"/><path fill="#ffb81c" d="M0 0l18 24L0 48z"/><path fill="#000" d="M0 0l11 24L0 48z"/></svg>',
+  AED: '<svg viewBox="0 0 64 48"><path fill="#00732f" d="M16 0h48v16H16z"/><path fill="#fff" d="M16 16h48v16H16z"/><path fill="#000" d="M16 32h48v16H16z"/><path fill="#f00" d="M0 0h16v48H0z"/></svg>',
+  SEK: '<svg viewBox="0 0 64 48"><path fill="#006aa7" d="M0 0h64v48H0z"/><path stroke="#fecc00" stroke-width="8" d="M20 0v48M0 24h64"/></svg>',
+  NOK: '<svg viewBox="0 0 64 48"><path fill="#ba0c2f" d="M0 0h64v48H0z"/><path stroke="#fff" stroke-width="10" d="M18 0v48M0 24h64"/><path stroke="#00205b" stroke-width="5" d="M18 0v48M0 24h64"/></svg>',
+  DKK: '<svg viewBox="0 0 64 48"><path fill="#c8102e" d="M0 0h64v48H0z"/><path stroke="#fff" stroke-width="8" d="M18 0v48M0 24h64"/></svg>',
+  CZK: '<svg viewBox="0 0 64 48"><path fill="#fff" d="M0 0h64v24H0z"/><path fill="#d7141a" d="M0 24h64v24H0z"/><path fill="#11457e" d="M0 0l28 24L0 48z"/></svg>',
+  HUF: '<svg viewBox="0 0 64 48"><path fill="#ce2939" d="M0 0h64v16H0z"/><path fill="#fff" d="M0 16h64v16H0z"/><path fill="#477050" d="M0 32h64v16H0z"/></svg>',
+  RON: '<svg viewBox="0 0 64 48"><path fill="#002b7f" d="M0 0h21v48H0z"/><path fill="#fcd116" d="M21 0h22v48H21z"/><path fill="#ce1126" d="M43 0h21v48H43z"/></svg>',
+  ILS: '<svg viewBox="0 0 64 48"><path fill="#fff" d="M0 0h64v48H0z"/><path stroke="#0038b8" stroke-width="4" d="M0 6h64M0 42h64"/></svg>',
+  SAR: '<svg viewBox="0 0 64 48"><path fill="#006c35" d="M0 0h64v48H0z"/><path stroke="#fff" stroke-width="3" d="M14 30h36"/></svg>',
+  GEL: '<svg viewBox="0 0 64 48"><path fill="#fff" d="M0 0h64v48H0z"/><path stroke="#f00" stroke-width="4" d="M22 0v48M42 0v48M0 24h64M0 10h64M0 38h64"/></svg>',
+  NGN: '<svg viewBox="0 0 64 48"><path fill="#008751" d="M0 0h21v48H0z"/><path fill="#fff" d="M21 0h22v48H21z"/><path fill="#008751" d="M43 0h21v48H43z"/></svg>',
+  EGP: '<svg viewBox="0 0 64 48"><path fill="#ce1126" d="M0 0h64v16H0z"/><path fill="#fff" d="M0 16h64v16H0z"/><path fill="#000" d="M0 32h64v16H0z"/></svg>',
+};
+// 站点 14 个价格区 → 旗帜代码（TR / AR 商店以 USD 计价，但旗帜仍按国家画：土耳其 / 阿根廷）
+const REGION_FLAG_KEY = {
+  cn: 'CNY', hk: 'HKD', us: 'USD', ru: 'RUB', ua: 'UAH', kz: 'KZT', tr: 'TRY',
+  ar: 'ARS', br: 'BRL', in: 'INR', id: 'IDR', vn: 'VND', ph: 'PHP', jp: 'JPY',
+};
+function flagSvg(code, cls = '') {
+  const svg = FLAG_SVG[String(code || '').toUpperCase()];
+  if (!svg) return '';
+  return `<span class="flag-svg${cls ? ' ' + cls : ''}" aria-hidden="true">${svg}</span>`;
+}
+function regionFlag(cc, cls = '') {
+  return flagSvg(REGION_FLAG_KEY[String(cc || '').toLowerCase()] || '', cls);
+}
+// 汇率换算页（assets/fx.js）复用同一份旗帜
+window.SL_FLAGS = { svg: flagSvg, region: regionFlag, has: (code) => !!FLAG_SVG[String(code || '').toUpperCase()] };
+
+function params() {
+  return new URLSearchParams(location.search);
+}
+
+function region() {
+  const q = params().get('region');
+  const saved = localStorage.getItem(REGION_KEY);
+  return (q || saved || 'cn').toLowerCase();
+}
+
+function setRegion(cc) {
+  localStorage.setItem(REGION_KEY, cc);
+  const u = new URL(location.href);
+  u.searchParams.set('region', cc);
+  location.href = u.toString();
+}
+
+// ---------------------------------------------------------------------------
+// 查询串构造（页面加载与导航预取共用同一份 → 浏览器 HTTP 缓存才能精确命中）
+// ---------------------------------------------------------------------------
+function gameAppid() {
+  // 路径永远优先：静态镜像里 game.html 只有一份壳，若先读 meta[name="sl-appid"] 会让所有 /game/<id> 都变成抓壳时的游戏
+  return (location.pathname.match(/\/game\/(\d+)/) || [])[1]
+    || (document.querySelector('meta[name="sl-appid"]') || {}).content;
+}
+
+function dealsInitState() {
+  const q = params();
+  return {
+    region: region(),
+    minDiscount: Number(q.get('minDiscount') || 0),
+    genre: q.get('genre') || '',
+    sort: q.get('sort') || 'hot',
+    maxPrice: q.get('maxPrice') || '',
+    q: q.get('q') || '',
+    page: Math.max(1, Number(q.get('page') || 1)),
+  };
+}
+
+function dealsQs(state) {
+  const qs = new URLSearchParams({ region: state.region, sort: state.sort, page: String(state.page), size: '60' });
+  if (state.minDiscount) qs.set('minDiscount', String(state.minDiscount));
+  if (state.genre) qs.set('genre', state.genre);
+  if (state.maxPrice) qs.set('maxPrice', state.maxPrice);
+  if (state.q) qs.set('q', state.q);
+  return qs.toString();
+}
+
+function rankInitState() {
+  const q = params();
+  return { type: q.get('type') || 'players', region: region() };
+}
+
+function rankQs(type, reg) {
+  return new URLSearchParams({ type, region: reg, limit: '100' }).toString();
+}
+
+function lockedInitState() {
+  const q = params();
+  const view = q.get('view') === 'all' ? 'all' : 'priced';
+  return {
+    view,
+    category: q.get('category') || '',
+    genre: q.get('genre') || '',
+    // 「外区有价」默认按折扣最大（免费开玩沉底）；「完整名单」默认按外区最低价
+    sort: q.get('sort') || (view === 'priced' ? 'discount' : 'price'),
+    q: q.get('q') || '',
+    page: Math.max(1, Number(q.get('page') || 1)),
+  };
+}
+
+function lockedQs(state) {
+  const qs = new URLSearchParams({ sort: state.sort, page: String(state.page), size: state.view === 'priced' ? '36' : '48' });
+  if (state.view === 'priced') qs.set('priced', '1');
+  if (state.category) qs.set('category', state.category);
+  if (state.genre) qs.set('genre', state.genre);
+  if (state.q) qs.set('q', state.q);
+  return qs.toString();
+}
+
+function newsInitState() {
+  const q = params();
+  return { page: Math.max(1, Number(q.get('page') || 1)) };
+}
+
+function newsQs(state) {
+  return new URLSearchParams({ page: String(state.page), size: '12' }).toString();
+}
+
+function postSlug() {
+  return ((document.querySelector('meta[name="sl-slug"]') || {}).content)
+    || (location.pathname.match(/\/news\/([a-z0-9][a-z0-9-]+)/) || [])[1] || '';
+}
+
+function postMissing() {
+  return !!document.querySelector('meta[name="sl-missing"]');
+}
+
+// ---------------------------------------------------------------------------
+// 预取：① 进入页面时页面数据与 /api/meta 并行发起（不再串行两个 RTT）
+//       ② 鼠标悬停 / 聚焦导航链接时低优先级预取目标页首屏 API（配合 API 的 60s 浏览器缓存，点进去即命中）
+// ---------------------------------------------------------------------------
+function softPrefetch(apiPath) {
+  if (prefetched.has(apiPath)) return;
+  prefetched.add(apiPath);
+  try {
+    fetch(BASE + '/api/' + apiPath, { headers: { Accept: 'application/json' }, priority: 'low' }).catch(() => {});
+  } catch (e) { /* ignore */ }
+}
+const prefetched = new Set();
+
+function prefetchNav(key) {
+  try {
+    const reg = region();
+    if (key === 'home') softPrefetch('home?region=' + encodeURIComponent(reg));
+    else if (key === 'deals') softPrefetch('deals?' + dealsQs(dealsInitState()));
+    else if (key === 'rank') { const s = rankInitState(); softPrefetch('rank?' + rankQs(s.type, s.region)); }
+    else if (key === 'region') {
+      softPrefetch('regions');
+      softPrefetch('region-lows?base=' + encodeURIComponent(reg) + '&limit=24');
+    } else if (key === 'locked') softPrefetch('locked?' + lockedQs(lockedInitState()));
+    else if (key === 'news') softPrefetch('news?' + newsQs(newsInitState()));
+  } catch (e) { /* 预取失败不影响正常加载 */ }
+}
+
+/** 首屏数据预取：与 /api/meta 并行，返回给各 render 函数消费（已挂空 catch，避免未处理拒绝告警） */
+function prefetchForPage() {
+  const guard = (p) => { p.catch(() => {}); return p; };
+  try {
+    if (PAGE === 'home') return { home: guard(api('home?region=' + encodeURIComponent(region()))) };
+    if (PAGE === 'deals') return { deals: guard(api('deals?' + dealsQs(dealsInitState()))) };
+    if (PAGE === 'rank') { const s = rankInitState(); return { rank: guard(api('rank?' + rankQs(s.type, s.region))) }; }
+    if (PAGE === 'region') {
+      const reg = region();
+      return {
+        overview: guard(api('regions')),
+        lows: guard(api('region-lows?base=' + encodeURIComponent(reg) + '&limit=24')),
+      };
+    }
+    if (PAGE === 'locked') return { locked: guard(api('locked?' + lockedQs(lockedInitState()))) };
+    if (PAGE === 'game') return { game: guard(api('game/' + encodeURIComponent(gameAppid()))) };
+    if (PAGE === 'news') return { news: guard(api('news?' + newsQs(newsInitState()))) };
+    if (PAGE === 'post') {
+      if (postMissing()) return {};
+      return {
+        post: guard(api('news/' + encodeURIComponent(postSlug()))),
+        newsList: guard(api('news?page=1&size=4')),
+      };
+    }
+  } catch (e) { /* ignore */ }
+  return {};
+}
+
+// 异步加载时的骨架屏（沿用模板里的 .skeleton / .sk-* 样式）
+const SK = {
+  card: () => '<div class="sk-card"><div class="skeleton sk-thumb"></div><div class="sk-lines"><div class="skeleton sk-line w80"></div><div class="skeleton sk-line w60"></div><div class="skeleton sk-line w40"></div></div></div>',
+  cards: (n, cls = '') => `<div class="sk-grid ${cls}">${Array.from({ length: n }, () => SK.card()).join('')}</div>`,
+  row: () => '<div class="sk-row"><div class="skeleton sk-thumb"></div><div class="sk-grow"><div class="skeleton sk-line w60"></div><div class="skeleton sk-line w40"></div></div><div class="skeleton sk-line"></div></div>',
+  rows: (n) => `<div class="sk-rows">${Array.from({ length: n }, () => SK.row()).join('')}</div>`,
+  deals: () => SK.cards(8),
+  rank: () => SK.rows(8),
+  region: () => `<div class="sk-grid">${Array.from({ length: 8 }, () => '<div class="skeleton sk-region"></div>').join('')}</div><div class="sk-section-gap"></div>${SK.rows(6)}`,
+  locked: (view) => (view === 'all' ? SK.rows(8) : SK.cards(6, 'cols-3')),
+  news: () => `<div class="news-list">${Array.from({ length: 3 }, () => '<div class="ncard sk-ncard"><div class="skeleton sk-cover"></div><div class="sk-lines"><div class="skeleton sk-line w40"></div><div class="skeleton sk-line w80"></div><div class="skeleton sk-line w60"></div></div></div>').join('')}</div>`,
+  newsCards: (n) => `<div class="news-grid">${Array.from({ length: n }, () => '<div class="ncard sk-ncard"><div class="skeleton sk-cover"></div><div class="sk-lines"><div class="skeleton sk-line w60"></div><div class="skeleton sk-line w80"></div><div class="skeleton sk-line w40"></div></div></div>').join('')}</div>`,
+};
+
+const CURRENCY_SYM = { CNY: '¥', USD: '$', RUB: '₽', UAH: '₴', KZT: '₸', BRL: 'R$', INR: '₹', IDR: 'Rp', VND: '₫', PHP: '₱', HKD: 'HK$', JPY: '¥' };
+
+function money(v, ccy) {
+  if (v === null || v === undefined || !Number.isFinite(Number(v))) return '—';
+  const n = Number(v);
+  const sym = CURRENCY_SYM[ccy] || '';
+  if (ccy === 'IDR' || ccy === 'VND' || ccy === 'JPY' || ccy === 'KZT') {
+    return sym + Math.round(n).toLocaleString('zh-CN');
+  }
+  return sym + n.toFixed(2);
+}
+
+const cny = (v) => (v === null || v === undefined || !Number.isFinite(Number(v))) ? '—' : '¥' + Number(v).toFixed(2);
+
+function pct(v) {
+  return (v === null || v === undefined || !Number.isFinite(Number(v))) ? '—' : Math.round(Number(v)) + '%';
+}
+
+function num(v) {
+  if (v === null || v === undefined || !Number.isFinite(Number(v))) return '—';
+  const n = Number(v);
+  if (n >= 10000) return (n / 10000).toFixed(1) + ' 万';
+  return n.toLocaleString('zh-CN');
+}
+
+function fromNow(ms) {
+  if (!ms) return '—';
+  const d = Math.max(0, ms - Date.now());
+  const days = Math.floor(d / 86400000);
+  const h = Math.floor((d % 86400000) / 3600000);
+  const m = Math.floor((d % 3600000) / 60000);
+  if (days > 0) return `${days} 天 ${h} 小时`;
+  if (h > 0) return `${h} 小时 ${m} 分`;
+  return `${m} 分`;
+}
+
+function ago(iso) {
+  if (!iso) return '—';
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return '—';
+  const d = Math.max(0, Date.now() - t);
+  const m = Math.round(d / 60000);
+  if (m < 1) return '刚刚';
+  if (m < 60) return `${m} 分钟前`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} 小时前`;
+  return `${Math.round(h / 24)} 天前`;
+}
+
+function fmtTime(ms) {
+  if (!ms) return '—';
+  const d = new Date(Number(ms));
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** 「12 月 18 日 02:00」—— 季节特卖横幅用（北京时间 = 浏览器本地时区，页面面向国区用户） */
+function fmtSaleTime(ms) {
+  if (!ms) return '—';
+  const d = new Date(Number(ms));
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+const reduceMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+async function api(path, opts) {
+  const res = await fetch(BASE + '/api/' + path, { headers: { Accept: 'application/json' }, ...opts });
+  const text = await res.text();
+  let json = null;
+  try { json = text ? JSON.parse(text) : null; } catch (e) { json = null; }
+  if (!res.ok) {
+    const msg = (json && (json.message || json.error)) || `HTTP ${res.status}`;
+    const err = new Error(msg);
+    err.status = res.status;
+    err.payload = json;
+    throw err;
+  }
+  return json;
+}
+
+// ---------------------------------------------------------------------------
+// 交互质感：入场动画 / 鼠标追光 / 数字滚动
+// ---------------------------------------------------------------------------
+let revealIO = null;
+function initReveal(scope = document) {
+  const els = $$('.rv:not(.rv-in)', scope);
+  if (!els.length) return;
+  if (!('IntersectionObserver' in window) || reduceMotion()) {
+    els.forEach((el) => el.classList.add('rv-in'));
+    return;
+  }
+  if (!revealIO) {
+    revealIO = new IntersectionObserver((entries) => {
+      for (const en of entries) {
+        if (en.isIntersecting) { en.target.classList.add('rv-in'); revealIO.unobserve(en.target); }
+      }
+    }, { rootMargin: '0px 0px -6% 0px', threshold: 0.04 });
+  }
+  els.forEach((el) => revealIO.observe(el));
+}
+
+let spotQueued = false;
+let spotLast = null;
+function initSpotlight() {
+  if (reduceMotion() || !window.matchMedia('(hover: hover)').matches) return;
+  document.addEventListener('mousemove', (e) => {
+    const t = e.target && e.target.closest ? e.target.closest('.card, .lcard, .kpi-tile, .help-card, .ncard, .dg-item') : null;
+    if (!t) return;
+    spotLast = { t, x: e.clientX, y: e.clientY };
+    if (spotQueued) return;
+    spotQueued = true;
+    requestAnimationFrame(() => {
+      spotQueued = false;
+      if (!spotLast) return;
+      const r = spotLast.t.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      spotLast.t.style.setProperty('--mx', (((spotLast.x - r.left) / r.width) * 100).toFixed(1) + '%');
+      spotLast.t.style.setProperty('--my', (((spotLast.y - r.top) / r.height) * 100).toFixed(1) + '%');
+    });
+  }, { passive: true });
+}
+
+function fmtCount(n, dec, prefix, suffix) {
+  let s;
+  if (dec > 0) s = Number(n).toFixed(dec);
+  else s = Math.round(Number(n)).toLocaleString('zh-CN');
+  return (prefix || '') + s + (suffix || '');
+}
+
+function initCountUp(scope = document) {
+  const els = $$('[data-count]', scope);
+  if (!els.length) return;
+  const reduce = reduceMotion();
+  for (const el of els) {
+    const target = Number(el.dataset.count);
+    if (!Number.isFinite(target)) continue;
+    const dec = Number(el.dataset.dec || 0);
+    const prefix = el.dataset.prefix || '';
+    const suffix = el.dataset.suffix || '';
+    const done = () => { el.textContent = fmtCount(target, dec, prefix, suffix); };
+    if (reduce) { done(); continue; }
+    const t0 = performance.now();
+    const DUR = 900;
+    const step = (now) => {
+      const p = Math.min(1, (now - t0) / DUR);
+      const e = 1 - Math.pow(1 - p, 3);
+      el.textContent = fmtCount(target * e, dec, prefix, suffix);
+      if (p < 1 && el.isConnected) requestAnimationFrame(step);
+    };
+    el.textContent = fmtCount(0, dec, prefix, suffix);
+    requestAnimationFrame(step);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 布局
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// 地区选择下拉（带 SVG 国旗）
+//   · 菜单挂到 <body>（顶栏有 overflow:hidden + backdrop-filter，固定定位的子元素会被裁掉/错位）
+//   · 打开时按按钮位置 fixed 定位，窗口缩放 / 页面滚动时重新对齐
+//   · 键盘：↑↓ 移动、Home/End 首尾、Enter/Space 选择、Esc 关闭并回焦按钮、Tab 关闭
+// ---------------------------------------------------------------------------
+function initRegionPicker() {
+  const btn = $('#sl-region');
+  const menu = $('#sl-region-menu');
+  if (!btn || !menu) return;
+  document.body.appendChild(menu);
+  const items = $$('.rp-item', menu);
+  let open = false;
+
+  const place = () => {
+    const r = btn.getBoundingClientRect();
+    const w = Math.min(268, window.innerWidth - 16);
+    menu.style.width = w + 'px';
+    menu.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + 'px';
+    const mh = Math.min(menu.scrollHeight || 360, 392);
+    const below = window.innerHeight - r.bottom - 8;
+    const top = (below >= mh || r.top - 8 < mh) ? (r.bottom + 6) : (r.top - 6 - mh);
+    menu.style.top = Math.max(8, Math.min(top, window.innerHeight - mh - 8)) + 'px';
+  };
+  const close = (refocus) => {
+    if (!open) return;
+    open = false;
+    menu.hidden = true;
+    btn.setAttribute('aria-expanded', 'false');
+    if (refocus) btn.focus();
+  };
+  const openMenu = (focusIdx) => {
+    open = true;
+    menu.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    place();
+    const cur = items.findIndex((it) => it.classList.contains('on'));
+    const idx = typeof focusIdx === 'number' ? Math.max(0, Math.min(items.length - 1, focusIdx)) : cur;
+    if (idx >= 0 && items[idx]) items[idx].focus({ preventScroll: true });
+  };
+  const move = (from, step) => {
+    if (!items.length) return;
+    const next = (from + step + items.length) % items.length;
+    items[next].focus({ preventScroll: true });
+    items[next].scrollIntoView({ block: 'nearest' });
+  };
+
+  btn.addEventListener('click', () => (open ? close() : openMenu()));
+  btn.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!open) openMenu();
+      else move(items.indexOf(document.activeElement), e.key === 'ArrowDown' ? 1 : -1);
+    } else if (e.key === 'Escape') close();
+  });
+  menu.addEventListener('keydown', (e) => {
+    const i = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') { e.preventDefault(); move(i, 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); move(i, -1); }
+    else if (e.key === 'Home') { e.preventDefault(); if (items[0]) items[0].focus(); }
+    else if (e.key === 'End') { e.preventDefault(); move(-1, 0); }
+    else if (e.key === 'Escape') { e.preventDefault(); close(true); }
+    else if (e.key === 'Tab') close();
+  });
+  items.forEach((it) => it.addEventListener('click', () => {
+    const cc = it.dataset.cc;
+    close();
+    if (cc && cc !== region()) setRegion(cc);
+  }));
+  document.addEventListener('click', (e) => {
+    if (!open) return;
+    if (menu.contains(e.target) || btn.contains(e.target)) return;
+    close();
+  });
+  window.addEventListener('resize', () => { if (open) place(); });
+  window.addEventListener('scroll', () => { if (open) place(); }, true);
+}
+
+function renderChrome(regions, regionList) {
+  const navHtml = NAV.map((n) => {
+    const href = BASE + '/' + n.href;
+    const on = PAGE === n.key || (PAGE === 'game' && n.key === 'home') || (PAGE === 'post' && n.key === 'news');
+    return `<a href="${esc(href)}" class="${on ? 'on' : ''}">${esc(n.label)}</a>`;
+  }).join('');
+  const curCc = region();
+  const list = regionList || [];
+  const curReg = list.find((r) => r.cc === curCc) || { cc: curCc, name: curCc.toUpperCase() };
+  // 地区选择：原生 <select> 里塞不进 SVG 国旗（Windows 又不渲染 emoji 国旗）→ 自定义下拉（带国旗 + 区码）
+  const regionItems = list.map((r) => `
+        <button type="button" class="rp-item${r.cc === curCc ? ' on' : ''}" role="option" data-cc="${esc(r.cc)}" aria-selected="${r.cc === curCc ? 'true' : 'false'}">
+          ${regionFlag(r.cc)}<span class="rp-name">${esc(r.name)}</span><span class="rp-cc">${esc(String(r.cc).toUpperCase())}</span>
+          <svg class="rp-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+        </button>`).join('');
+  const header = `
+  <header class="topbar">
+    <div class="sysbar" aria-hidden="true">
+      <span class="sysbar-tag">SYSTEM // DEAL RADAR</span>
+      <span class="sysbar-meta">STEAMLIVE 特惠雷达 · 公开 Steam 价格聚合终端 · 非官方</span>
+      <span class="sysbar-meta right">SCAN 02:30 / 12:30 · CNY 折算</span>
+    </div>
+    <div class="topbar-inner">
+      <a class="brand" href="${esc(BASE + '/')}">
+        <span class="brand-mark">S</span><span>STEAMLIVE <small>特惠雷达</small></span>
+      </a>
+      <nav class="nav">${navHtml}</nav>
+      <div class="topbar-tools">
+        <label class="search-box" title="搜索游戏（快捷键 /）">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.4-3.4"/></svg>
+          <input class="search-input" id="sl-search" type="search" placeholder="搜游戏名…" autocomplete="off" aria-label="搜索游戏">
+          <kbd>/</kbd>
+        </label>
+        <div class="region-picker">
+          <button type="button" class="region-btn" id="sl-region" aria-haspopup="listbox" aria-expanded="false" aria-label="价格区域：${esc(curReg.name)}" title="价格区域（切换后各页价格按该区显示）">
+            ${regionFlag(curCc)}<span class="region-btn-name">${esc(curReg.name)}</span>
+            <svg class="rp-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="region-menu" id="sl-region-menu" role="listbox" aria-label="价格区域" hidden>${regionItems}
+          </div>
+        </div>
+        <button class="theme-btn skin-btn" id="sl-skin" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="主题设置" title="主题设置">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.9-.8 1.9-1.8 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1 .8-1.8 1.8-1.8h2.1A4.2 4.2 0 0 0 21 10.6 8.9 8.9 0 0 0 12 3Z"/><circle cx="7.6" cy="11.4" r="1" fill="currentColor" stroke="none"/><circle cx="10.6" cy="7.6" r="1" fill="currentColor" stroke="none"/><circle cx="14.8" cy="7.6" r="1" fill="currentColor" stroke="none"/><circle cx="17.4" cy="11" r="1" fill="currentColor" stroke="none"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>`;
+
+  const lastRun = (window.__SL_META__ && window.__SL_META__.lastRun) || null;
+  const footer = `
+  <footer class="footer">
+    <div class="inner">
+      <div><strong>SteamLive</strong> · 公开 Steam 促销信息聚合（非官方，不提供任何购买/代购服务）</div>
+      <div>数据来源：Steam 商店公开接口 + 本地 data-hub 库 · 每日 02:30 / 12:30 更新${lastRun ? ' · 上次 ' + esc(ago(lastRun)) : ''}</div>
+      <div>价格含税费差异与汇率波动，仅供参考 · 请以 <a href="https://store.steampowered.com/" rel="noopener" target="_blank">Steam 商店</a> 页面为准 · <a href="${esc(BASE + '/locked')}">锁区游戏</a> · <a href="${esc(BASE + '/news')}">特惠资讯</a> · <a href="${esc(BASE + '/fx')}">汇率换算</a></div>
+    </div>
+  </footer>`;
+
+  const host = $('#sl-header');
+  if (host) host.innerHTML = header;
+  // 导航悬停 / 聚焦预取目标页首屏 API（配合 60s 浏览器缓存，点进去首屏不再等接口）
+  $$('.nav a', host || document).forEach((a, i) => {
+    const key = NAV[i] && NAV[i].key;
+    if (!key) return;
+    const warm = () => prefetchNav(key);
+    a.addEventListener('pointerenter', warm, { once: true });
+    a.addEventListener('focus', warm, { once: true });
+    a.addEventListener('touchstart', warm, { once: true, passive: true });
+  });
+  const fhost = $('#sl-footer');
+  if (fhost) fhost.innerHTML = footer;
+
+  initRegionPicker();
+  const search = $('#sl-search');
+  if (search) {
+    search.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const q = search.value.trim();
+      if (q) location.href = `${BASE}/deals?q=${encodeURIComponent(q)}&region=${encodeURIComponent(region())}`;
+    });
+  }
+  // 主题设置（明暗模式 + 站点主题）：状态存 localStorage，首帧由各页 <head> 的内联脚本提前套用，避免闪白 / 闪黑 / 闪错主题
+  initSkinPicker();
+  syncThemeUi();
+  // 快捷键 "/" 聚焦顶栏搜索框（借鉴 steamneko 的搜索 kbd 提示）
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    const s = $('#sl-search');
+    if (!s || s.offsetParent === null) return;
+    e.preventDefault();
+    s.focus();
+    s.select();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 卡片渲染
+// ---------------------------------------------------------------------------
+function card(item, opts = {}) {
+  const img = item.header || '';
+  const badge = item.isFree ? '<span class="discount-badge">免费</span>'
+    : (item.discount > 0 ? `<span class="discount-badge">-${Math.round(item.discount)}%</span>` : '');
+  const regionChip = opts.showRegion && item.region ? `<span class="chip-region">${regionFlag(item.region)}${esc(regionName(item.region))}</span>` : '';
+  const meta = [];
+  const g = (item.genres || [])[0];
+  if (g) meta.push(esc(g));
+  if (item.rating !== null && item.rating !== undefined) meta.push(`${esc(pct(item.rating))} 好评`);
+  if (item.players !== null && item.players !== undefined) meta.push(`${esc(num(item.players))} 在线`);
+  if (!meta.length && item.releaseDate) meta.push(esc(String(item.releaseDate).slice(0, 4)) + ' 年');
+  const lowTag = (item.lowestCny !== null && item.lowestCny !== undefined && item.discount > 0
+    && item.priceCny !== null && item.priceCny <= item.lowestCny + 0.011)
+    ? '<span class="tag-low">新史低</span>' : '';
+  const priceNow = item.isFree ? '免费' : money(item.priceLocal, item.currency);
+  const was = (!item.isFree && item.originalLocal && item.originalLocal > item.priceLocal)
+    ? `<span class="price-was">${esc(money(item.originalLocal, item.currency))}</span>` : '';
+  const delay = opts.delay ? ` style="--d:${opts.delay}ms"` : '';
+  return `
+  <a class="card rv${opts.cls ? ' ' + opts.cls : ''}"${delay} href="${esc(BASE + '/' + item.url)}">
+    <div class="card-media">
+      ${img ? `<img loading="lazy" src="${esc(img)}" alt="${esc(item.title)}">` : ''}
+      ${badge}${regionChip}
+    </div>
+    <div class="card-body">
+      <div class="card-title">${esc(item.title)}</div>
+      <div class="card-meta">${meta.join(' <span class="dot">·</span> ')}</div>
+      <div class="card-price">
+        <span class="price-now">${esc(priceNow)}</span>${was}${lowTag}
+      </div>
+    </div>
+  </a>`;
+}
+
+function regionRow(item, idx) {
+  const lowTag = (item.lowestCny !== null && item.lowestCny !== undefined && item.priceCny !== null
+    && item.priceCny <= item.lowestCny + 0.011) ? ' <span class="tag-low">史低</span>' : '';
+  const sub = [item.genre, item.rating !== null && item.rating !== undefined ? pct(item.rating) + ' 好评' : null,
+    item.players ? num(item.players) + ' 在线' : null].filter(Boolean).map(esc).join(' · ');
+  return `
+  <a class="row" href="${esc(BASE + '/' + item.url)}">
+    <span class="idx${idx <= 3 ? ' top' : ''}">${idx}</span>
+    ${item.header ? `<img class="thumb" loading="lazy" src="${esc(item.header)}" alt="">` : ''}
+    <span class="grow">
+      <span class="t">${esc(item.title)}</span>
+      <span class="s">${sub}</span>
+    </span>
+    <span class="p">
+      <span class="now">${esc(item.isFree ? '免费' : money(item.priceLocal, item.currency))}${lowTag}</span>
+      ${item.originalLocal && item.originalLocal > item.priceLocal ? `<br><span class="was">${esc(money(item.originalLocal, item.currency))}</span>` : ''}
+    </span>
+  </a>`;
+}
+
+function regionName(cc) {
+  const map = window.__SL_REGIONS__ || {};
+  return map[cc] || String(cc).toUpperCase();
+}
+
+function regionShort(cc) {
+  const full = regionName(cc).replace(/^[^\u4e00-\u9fffA-Za-z]+/, '').trim();
+  return full || String(cc).toUpperCase();
+}
+
+// ---------------------------------------------------------------------------
+// 首页三栏（本轮新增）：排行榜 3 列 top8 · 免费游戏 · 即将上线
+//   · 排行榜三列对应 /rank?type=players|discount|low（「查看全部 ›」跳对应榜单页）
+//   · 免费游戏 / 即将上线是竖版海报卡（2:3，library_capsule 600×900），整卡外链 Steam 商店（新窗口）
+//   · data.ranks / data.free / data.upcoming 缺省一律当空数组（老接口 / 老数据不会白屏）
+// ---------------------------------------------------------------------------
+const RANK_COLS = [
+  { key: 'players', title: '人气榜', sub: '按同时在线人数' },
+  { key: 'discount', title: '折扣榜', sub: '按折扣力度' },
+  { key: 'low', title: '史低榜', sub: '现价＝史低 · 按热度' },
+];
+
+function rankRow(item, i, colKey) {
+  const disc = Math.round(Number(item.discount) || 0);
+  const isLow = !item.isFree && disc > 0 && (item.atLow === true
+    || (item.lowestCny !== null && item.lowestCny !== undefined && item.priceCny !== null && item.priceCny !== undefined && item.priceCny <= item.lowestCny + 0.011));
+  // 折扣榜本身就是「按折扣力度」排的，徽标只写纯折扣（同参考图「优惠促销榜」列）；其它两列才带「史低」前缀
+  const showLow = isLow && colKey !== 'discount';
+  const badge = showLow
+    ? `<span class="rk-badge low">史低 -${disc}%</span>`
+    : ((!item.isFree && disc > 0) ? `<span class="rk-badge">-${disc}%</span>` : '');
+  // 好评率 0 / 缺失都不是「0 分」—— 不画评分角标
+  const rate = (item.rating !== null && item.rating !== undefined && Number(item.rating) > 0)
+    ? `<em class="rk-rate">★ ${(Number(item.rating) / 10).toFixed(1)}</em>` : '';
+  const now = item.isFree
+    ? '<span class="rk-now free">免费</span>'
+    : (item.priceLocal === null || item.priceLocal === undefined
+      ? '<span class="rk-now dim">—</span>'
+      : `<span class="rk-now">${esc(money(item.priceLocal, item.currency))}</span>`);
+  const was = (!item.isFree && item.originalLocal && item.originalLocal > item.priceLocal)
+    ? `<s class="rk-was">${esc(money(item.originalLocal, item.currency))}</s>` : '';
+  const off = (!item.isFree && disc > 0) ? `<i class="rk-pct">-${disc}%</i>` : '';
+  return `
+  <li><a class="rk-row" href="${esc(BASE + '/' + item.url)}">
+    <span class="rk-idx${i < 3 ? ' top' : ''}">${i + 1}</span>
+    <span class="rk-thumb">${item.header ? `<img loading="lazy" src="${esc(item.header)}" alt="">` : ''}${rate}</span>
+    <span class="rk-info">
+      <span class="rk-title">${esc(item.title)}</span>
+      <span class="rk-price">${now}${was}${off}</span>
+    </span>
+    ${badge}
+  </a></li>`;
+}
+
+function ranksSection(data, cn) {
+  const ranks = data.ranks || {};
+  const cols = RANK_COLS.map((c, ci) => {
+    const items = ranks[c.key] || [];
+    return `
+    <div class="rk-col rk-${c.key} rv" style="--d:${ci * 90}ms">
+      <div class="rk-head">
+        <span class="rk-name">${esc(c.title)}<small>${esc(c.sub)}</small></span>
+        <a class="rk-more" href="${esc(BASE + '/rank?type=' + c.key + '&region=' + encodeURIComponent(cn))}">查看全部 ›</a>
+      </div>
+      <ol class="rk-list">${items.map((x, i) => rankRow(x, i, c.key)).join('') || '<li class="empty">暂无数据</li>'}</ol>
+    </div>`;
+  }).join('');
+  return `
+  <section class="section" id="sl-ranks">
+    <div class="section-head"><h2>排行榜</h2><span class="sub">${esc(regionName(cn))} · 三张榜各取前 8</span>
+      <a class="more" href="${esc(BASE + '/rank?type=players&region=' + encodeURIComponent(cn))}">完整排行榜 →</a></div>
+    <div class="rk-grid">${cols}</div>
+  </section>`;
+}
+
+function freeCard(x, i) {
+  const tags = [`<span class="pc-tag hi">${esc(x.tag || '免费')}</span>`];
+  for (const g of (x.genres || []).filter((g) => g && g !== '免费开玩').slice(0, 2)) tags.push(`<span class="pc-tag">${esc(g)}</span>`);
+  if (x.rating !== null && x.rating !== undefined) tags.push(`<span class="pc-tag dim">${esc(pct(x.rating))} 好评</span>`);
+  return `
+  <a class="pcard rv" style="--d:${(i % 4) * 60}ms" href="${esc(x.steamUrl || '#')}" target="_blank" rel="noopener">
+    <img class="pcard-img" loading="lazy" src="${esc(x.capsule || x.header || '')}" alt="${esc(x.title)}">
+    <span class="pcard-veil"></span>
+    <div class="pcard-info">
+      <div class="pcard-title">${esc(x.title)}</div>
+      <div class="pcard-tags">${tags.join('')}</div>
+      <div class="pcard-foot"><span class="pc-free">免费</span><span class="pc-go">前往 Steam 领取 ↗</span></div>
+    </div>
+  </a>`;
+}
+
+function upCard(x, i) {
+  const md = x.releaseDate ? String(x.releaseDate).slice(5) : '';
+  const badge = md ? `${md} 发售` : `${x.releaseLabel || '待定'} 发售`;
+  const priceCls = x.isFree ? 'hi' : (x.priceText === '暂无价格' ? 'dim' : 'price');
+  const tags = [`<span class="pc-tag ${priceCls}">${esc(x.priceText || '暂无价格')}</span>`];
+  for (const g of (x.genres || []).slice(0, 2)) tags.push(`<span class="pc-tag">${esc(g)}</span>`);
+  if (x.wish) tags.push('<span class="pc-tag wish">♥ 愿望单</span>');
+  return `
+  <a class="pcard rv" style="--d:${(i % 4) * 60}ms" href="${esc(x.steamUrl || '#')}" target="_blank" rel="noopener">
+    <img class="pcard-img" loading="lazy" src="${esc(x.capsule || x.header || '')}" alt="${esc(x.title)}">
+    <span class="pcard-veil"></span>
+    <div class="pcard-info">
+      <span class="pcard-date">${esc(badge)}</span>
+      <div class="pcard-title">${esc(x.title)}</div>
+      <div class="pcard-tags">${tags.join('')}</div>
+    </div>
+  </a>`;
+}
+
+// ---------------------------------------------------------------------------
+// 首页
+// ---------------------------------------------------------------------------
+const ICON = {
+  gamepad: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7.4 6.8h9.2a5.2 5.2 0 0 1 5.1 6.2l-.8 4a2.6 2.6 0 0 1-4.6 1.1l-1.5-1.9H9.2l-1.5 1.9A2.6 2.6 0 0 1 3.1 17l-.8-4a5.2 5.2 0 0 1 5.1-6.2z"/><path d="M8 10.4v3.2M6.4 12h3.2" opacity=".7"/></svg>',
+  tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.6V5.2c0-.7.5-1.2 1.2-1.2h7.4l7.4 7.4-8.6 8.6z"/><circle cx="8.4" cy="8.4" r="1.4"/></svg>',
+  flame: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5c1.6 3 4.8 4.8 4.8 9.1a4.8 4.8 0 0 1-9.6 0c0-1.6.6-2.8 1.5-3.9.3 1.3 1 2 2 2.3-.4-2.7.2-5.3 1.3-7.5z"/></svg>',
+  globe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.4"/><path d="M3.8 12h16.4M12 3.6c2.4 2.4 3.6 5.3 3.6 8.4s-1.2 6-3.6 8.4c-2.4-2.4-3.6-5.3-3.6-8.4s1.2-6 3.6-8.4z"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.6V12l3 1.8"/></svg>',
+  chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.4h16"/><path d="M6.6 19.4v-6M11 19.4V9.6M15.4 19.4v-8.4M19.8 19.4V5.6"/></svg>',
+  radar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.4"/><circle cx="12" cy="12" r="4.6" opacity=".7"/><path d="M12 3.6V12l6.2 5.6" opacity=".75"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>',
+  news: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5.6h11.4a1.6 1.6 0 0 1 1.6 1.6v10.6a1.6 1.6 0 0 0 1.6 1.6H6.6A1.6 1.6 0 0 1 5 17.8z"/><path d="M8.4 9h6M8.4 12h6M8.4 15h3.6" opacity=".8"/></svg>',
+  share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6.4" cy="12" r="2.2"/><circle cx="17.4" cy="5.8" r="2.2"/><circle cx="17.4" cy="18.2" r="2.2"/><path d="M8.4 11l7-4.2M8.4 13l7 4.2"/></svg>',
+  fx: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.4h13.6l-3.2-3.2M20 15.6H6.4l3.2 3.2"/></svg>',
+};
+
+function heroBestLine(item) {
+  const b = item.best;
+  const cn = region();
+  if (!b) return '';
+  if (b.isCn) return `国区最便宜 · 全网最低区 <b>${esc(regionName(cn))}</b>`;
+  if (b.saveCny > 0) return `最低价 <b>${esc(regionName(b.region))} ${esc(cny(b.priceCny))}</b> · 比${esc(regionShort(cn))}区省 ${esc(cny(b.saveCny))}`;
+  return `最低价 <b>${esc(regionName(b.region))} ${esc(cny(b.priceCny))}</b>`;
+}
+
+function renderHomeSkeleton(data) {
+  const s = data.stats || {};
+  const kpi = data.kpi || {};
+  const sale = data.sale;
+  const top = data.top;
+  const cn = region();
+  const featured = data.featured || [];
+
+  // ---- 特卖轮播 ----
+  const slides = featured.map((x, i) => `
+    <a class="hc-slide${i === 0 ? ' active' : ''}" href="${esc(BASE + '/' + x.url)}" data-idx="${i}" aria-hidden="${i === 0 ? 'false' : 'true'}">
+      <img class="hc-bg" src="${esc(x.hero || x.header || '')}" alt="" ${i > 0 ? 'loading="lazy"' : ''}>
+      <div class="hc-veil"></div>
+      <div class="hc-body">
+        <div class="hc-tags">
+          <span class="hc-tag sale">${esc((sale && sale.badge) || '特卖')}</span>
+          ${x.discount > 0 ? `<span class="hc-tag off">-${Math.round(x.discount)}%</span>` : ''}
+          ${(x.genres && x.genres[0]) ? `<span class="hc-tag">${esc(x.genres[0])}</span>` : ''}
+        </div>
+        <h2 class="hc-title">${esc(x.title)}</h2>
+        ${x.shortDesc ? `<p class="hc-desc">${esc(x.shortDesc)}</p>` : ''}
+        <div class="hc-price">
+          <span class="hc-now">${esc(cny(x.priceCny))}</span>
+          ${x.originalCny && x.originalCny > x.priceCny ? `<span class="hc-was">${esc(cny(x.originalCny))}</span>` : ''}
+        </div>
+        <div class="hc-best">${heroBestLine(x)}</div>
+        <div class="hc-cta"><span class="btn-primary">立即查看 →</span></div>
+      </div>
+    </a>`).join('');
+  const dots = featured.map((_, i) => `<button type="button" class="${i === 0 ? 'on' : ''}" data-dot="${i}" aria-label="第 ${i + 1} 张"></button>`).join('');
+
+  const carousel = featured.length ? `
+    <section class="hero-carousel rv" id="sl-hero" aria-label="最新特卖游戏">
+      <i class="hc-progress" id="hc-progress"></i>
+      ${slides}
+      <button class="hc-arrow prev" type="button" aria-label="上一张">‹</button>
+      <button class="hc-arrow next" type="button" aria-label="下一张">›</button>
+      <div class="hc-dots">${dots}</div>
+    </section>` : `
+    <section class="hero-carousel rv" id="sl-hero">
+      <div class="hc-veil"></div>
+      <div class="hc-body">
+        <div class="hc-tags"><span class="hc-tag sale">${esc((sale && sale.badge) || '特卖')}</span></div>
+        <h2 class="hc-title">把 Steam 的折扣、热卖与低价区一次看全</h2>
+        <p class="hc-desc">逐日抓取 Steam 商店公开价格：${esc(regionName(cn))} 现价、各区折算人民币、史低与折扣截止时间。</p>
+      </div>
+    </section>`;
+
+  // ---- 右列：今日最大折扣 + 折扣力度分布 ----
+  const topPanel = top ? `
+    <section class="side-panel rv" style="--d:90ms">
+      <span class="sp-head"><span class="dotlive"></span>今日最大折扣 <span class="rt">${esc(ago(s.lastRun))} 更新</span></span>
+      <a class="topdeal" href="${esc(BASE + '/' + top.url)}">
+        <div class="td-row">
+          <div class="td-off">-${Math.round(top.discount)}%</div>
+          <div class="td-info">
+            <div class="td-name">${esc(top.title)}</div>
+            <div class="td-meta">${esc((top.genres || []).slice(0, 2).join(' · ') || '特惠')}${top.discountEnd ? ' · 剩 ' + esc(fromNow(top.discountEnd)) : ''}</div>
+            <div class="td-price"><span class="td-now">${esc(money(top.priceLocal, top.currency))}</span><span class="td-was">${esc(money(top.originalLocal, top.currency))}</span></div>
+          </div>
+          ${top.header ? `<img class="td-thumb" src="${esc(top.header)}" alt="" loading="lazy">` : ''}
+        </div>
+        <span class="td-more">查看详情 →</span>
+      </a>
+    </section>` : '';
+
+  const buckets = kpi.buckets || [];
+  const maxBucket = Math.max(1, ...buckets.map((b) => b.n));
+  const barsPanel = buckets.length ? `
+    <section class="side-panel rv" style="--d:170ms">
+      <span class="sp-head">折扣力度分布 <span class="rt">${esc(regionName(cn))} · 共 ${esc(num(kpi.deals))} 款</span></span>
+      <div class="bars" role="img" aria-label="折扣力度分布柱状图">
+        ${buckets.map((b, i) => `<div class="bar-col${b.key >= 8 ? ' hot' : ''}" title="${esc(b.label)}：${esc(b.n)} 款"><i style="height:${Math.max(4, Math.round(b.n / maxBucket * 100))}%;animation-delay:${i * 45}ms"></i><em>${esc(b.label.replace('<', '').replace('%', ''))}</em></div>`).join('')}
+      </div>
+      <div class="bars-foot"><span>平均折扣 <b>${esc(kpi.avgDiscount != null ? kpi.avgDiscount + '%' : '—')}</b></span><span>·</span><span>≥50% 折扣 <b>${esc(num(buckets.slice(5).reduce((a, b) => a + b.n, 0)))}</b> 款</span>
+        <a class="more" style="margin-left:auto" href="${esc(BASE + '/deals?minDiscount=50&region=' + cn)}">看折扣榜 →</a></div>
+    </section>` : '';
+
+  // ---- KPI 仪表条 ----
+  const tile = (o) => `
+    <div class="kpi-tile rv${o.good ? ' good' : ''}" style="--d:${o.d}ms">
+      <span class="kt-ic">${o.ic}</span>
+      <div class="kt-v">${o.val}</div>
+      <div class="kt-l">${o.label}</div>
+      ${o.sub ? `<div class="kt-sub">${o.sub}</div>` : ''}
+    </div>`;
+  const numSpan = (v, extra = '') => (v === null || v === undefined)
+    ? '—'
+    : `<span data-count="${esc(v)}" ${extra}>${esc(num(v))}</span>`;
+  const kpiRow = `
+  <div class="kpi-row">
+    ${tile({ d: 0, ic: ICON.gamepad, val: numSpan(s.games), label: '收录游戏', sub: s.lastRun ? `更新于 ${esc(ago(s.lastRun))}` : '' })}
+    ${tile({ d: 60, ic: ICON.tag, val: numSpan(kpi.deals), label: `${esc(regionShort(cn))}在售特惠`, good: true })}
+    ${tile({ d: 120, ic: ICON.chart, val: kpi.avgDiscount != null ? `<span data-count="${esc(kpi.avgDiscount)}" data-dec="1" data-suffix="%">${esc(kpi.avgDiscount)}%</span>` : '—', label: '平均折扣力度' })}
+    ${tile({ d: 180, ic: ICON.flame, val: kpi.maxDiscount != null ? `<span data-count="${esc(kpi.maxDiscount)}" data-prefix="-" data-suffix="%">-${esc(kpi.maxDiscount)}%</span>` : '—', label: '本轮最高折扣', good: true })}
+    ${tile({ d: 240, ic: ICON.globe, val: numSpan(kpi.crossCheap), label: '跨区更便宜 15%+', sub: '同款对比最低价区' })}
+    ${tile({ d: 300, ic: ICON.clock, val: numSpan(kpi.ending72), label: '3 天内结束', sub: `共 ${esc(num(s.priceRows))} 条价格记录` })}
+  </div>`;
+
+  // ---- 季节特卖横幅 ----
+  let saleBanner = '';
+  if (sale && sale.end) {
+    const ended = Number(sale.end) <= Date.now();
+    // 冬季特卖：横幅用 img/2026-winter-mall.png 压缩出的主视觉做背景（模糊 + 深色渐变蒙层，保证文字可读）
+    const winterArt = sale.key === 'winter-2026' || /冬季|冬促/.test(String(sale.name || ''));
+    saleBanner = `
+    <section class="sale-banner rv${winterArt ? ' has-art' : ''}" id="sl-sale" data-end="${esc(sale.end)}">
+      ${winterArt ? '<div class="sale-bg" aria-hidden="true"></div>' : ''}
+      <div class="sale-main">
+        <div class="sale-kicker"><span class="live">${ended ? '已结束' : '进行中'}</span> STEAM SALE · ${esc(sale.name || '限时特卖')}</div>
+        <h2 class="sale-title">${esc(sale.name || '限时特卖')} <em>${ended ? '已结束' : '进行中'}</em></h2>
+        <div class="sale-when">${sale.start ? `<b>${esc(fmtSaleTime(sale.start))}</b> 开始 · ` : ''}<b>${esc(fmtSaleTime(sale.end))}</b> 结束（北京时间）· 共 <b>${esc(num(sale.count))}</b> 款参与</div>
+        <div class="sale-note">${ended ? '本轮特卖已结束，下一轮大促敬请期待' : `距结束还有 <span id="sale-left">—</span>`} · 折扣与价格每天 02:30 / 12:30 同步</div>
+      </div>
+      ${ended ? '' : `
+      <div class="cd-blocks" id="sale-cd" aria-label="特卖倒计时">
+        <div class="cd-b"><b id="cd-d">--</b><span>天</span></div><span class="cd-sep">:</span>
+        <div class="cd-b"><b id="cd-h">--</b><span>时</span></div><span class="cd-sep">:</span>
+        <div class="cd-b"><b id="cd-m">--</b><span>分</span></div><span class="cd-sep">:</span>
+        <div class="cd-b"><b id="cd-s">--</b><span>秒</span></div>
+      </div>`}
+    </section>`;
+  }
+
+  // ---- 这个站能帮你做什么 ----
+  const help = `
+  <section class="section">
+    <div class="section-head"><h2>这个站能帮你做什么</h2><span class="sub">三件事</span></div>
+    <div class="help-grid">
+      <div class="help-card panel rv" style="--d:0ms">
+        <div class="h-ic">${ICON.globe}</div>
+        <b>十四区比价</b>
+        <p>中国、乌克兰、哈萨克斯坦、印度、印尼、越南、俄罗斯、日本等 14 个区：同一款游戏各区现价一屏看完，最低价区自动标出。</p>
+      </div>
+      <div class="help-card panel rv" style="--d:80ms">
+        <div class="h-ic">${ICON.chart}</div>
+        <b>当日汇率折算</b>
+        <p>打开页面即按抓取当日汇率把外区价格折算成人民币，折扣力度、原价与省多少一眼可见，不用自己算。</p>
+      </div>
+      <div class="help-card panel rv" style="--d:160ms">
+        <div class="h-ic">${ICON.radar}</div>
+        <b>特惠雷达与锁区</b>
+        <p>每次抓取汇总冬季特卖等大促的全站折扣：热门打折、即将结束、跨区价差，还有国区未售的锁区游戏名单与外区价格。</p>
+      </div>
+    </div>
+  </section>`;
+
+  const picks = data.picks || [];
+  const regionLows = (data.regionLows || []).map((x) => {
+    const b = x.best;
+    const now = money(x.priceLocal, x.currency);
+    return `
+    <a class="card rv" href="${esc(BASE + '/' + x.url)}">
+      <div class="card-media">
+        ${x.header ? `<img loading="lazy" src="${esc(x.header)}" alt="${esc(x.title)}">` : ''}
+        ${x.discount > 0 ? `<span class="discount-badge">-${Math.round(x.discount)}%</span>` : ''}
+        <span class="chip-region">${esc(regionName(b.region))}</span>
+      </div>
+      <div class="card-body">
+        <div class="card-title">${esc(x.title)}</div>
+        <div class="card-meta">${esc(regionShort(x.region))} ${esc(cny(x.priceCny))} → ${esc(regionShort(b.region))} ${esc(cny(b.priceCny))}</div>
+        <div class="card-price">
+          <span class="price-now">${esc(cny(b.priceCny))}</span>
+          <span class="price-low">省 ${esc(cny(b.saveCny))}（-${esc(b.savePct)}%）</span>
+        </div>
+      </div>
+    </a>`;
+  }).join('');
+
+  const free = data.free || [];
+  const freeSection = free.length ? `
+  <section class="section" id="sl-free">
+    <div class="section-head"><h2>免费游戏</h2><span class="sub">新上架免费包 · 社区指南「喜加一」· 人气免费开玩</span>
+      <a class="more" href="https://steamdb.info/freepackages/?country=CN" target="_blank" rel="noopener">SteamDB 免费包 ↗</a></div>
+    <div class="poster-grid">${free.map(freeCard).join('')}</div>
+  </section>` : '';
+  const upcoming = data.upcoming || [];
+  const upSection = upcoming.length ? `
+  <section class="section" id="sl-upcoming">
+    <div class="section-head"><h2>即将上线</h2><span class="sub">Steam 个人日历里最近发售的游戏 · 按发售日排序</span>
+      <a class="more" href="https://store.steampowered.com/personalcalendar/" target="_blank" rel="noopener">Steam 个人日历 ↗</a></div>
+    <div class="poster-grid">${upcoming.map(upCard).join('')}</div>
+  </section>` : '';
+
+  return `
+  <div class="home-hero">
+    ${carousel}
+    <aside class="hero-side">
+      ${topPanel}
+      ${barsPanel}
+    </aside>
+  </div>
+  ${kpiRow}
+  ${saleBanner}
+  ${ranksSection(data, cn)}
+  <section class="section">
+    <div class="section-head"><h2>本周精选</h2><span class="sub">折扣 × 口碑 × 人气综合排序</span>
+      <a class="more" href="${esc(BASE + '/deals?sort=hot&region=' + cn)}">全部折扣 →</a></div>
+    <div class="grid cols-4">${picks.map((x, i) => card(x, { delay: (i % 4) * 60 })).join('') || '<div class="empty">暂无数据</div>'}</div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>热卖打折</h2><span class="sub">按在线人数（Steam 公开榜单）排序</span>
+      <a class="more" href="${esc(BASE + '/rank?type=players&region=' + cn)}">完整排行 →</a></div>
+    <div class="rows">${(data.hot || []).map((x, i) => regionRow(x, i + 1)).join('') || '<div class="empty">暂无数据</div>'}</div>
+  </section>
+  ${freeSection}
+  ${upSection}
+  ${(data.news && data.news.length) ? `
+  <section class="section">
+    <div class="section-head"><h2>特惠资讯</h2><span class="sub">折扣汇总帖 · 每周自动整理，每篇独立链接可分享</span>
+      <a class="more" href="${esc(BASE + '/news')}">全部资讯 →</a></div>
+    <div class="news-grid">${data.news.map((n, i) => newsCard(n, { delay: (i % 3) * 70 })).join('')}</div>
+  </section>` : ''}
+
+  <section class="section">
+    <div class="section-head"><h2>地区低价</h2><span class="sub">比 ${esc(regionName(cn))} 便宜 15% 以上的条目</span>
+      <span class="head-links"><a class="more fx-entry" href="${esc(BASE + '/fx')}" title="Steam 汇率换算与报价评估">${ICON.fx}汇率换算</a><a class="more" href="${esc(BASE + '/region?region=' + cn)}">地区总览 →</a></span></div>
+    <div class="grid cols-4">${regionLows || '<div class="empty">暂无跨区价差</div>'}</div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>即将结束</h2><span class="sub">按折扣截止时间排序</span>
+      <a class="more" href="${esc(BASE + '/locked')}">锁区游戏 →</a></div>
+    <div class="rows">${(data.ending || []).map((x, i) => regionRow(x, i + 1)).join('') || '<div class="empty">暂无带截止时间的折扣</div>'}</div>
+  </section>
+  ${help}`;
+}
+
+function initCarousel(root) {
+  const slides = $$('.hc-slide', root);
+  if (slides.length <= 1) return;
+  const dots = $$('.hc-dots button', root);
+  const prog = $('#hc-progress', root);
+  const DUR = 6500;
+  let idx = 0;
+  let timer = null;
+  let t0 = Date.now();
+  const reduce = reduceMotion();
+
+  const restartProgress = () => {
+    t0 = Date.now();
+    if (!prog) return;
+    if (reduce) { prog.style.width = '100%'; return; }
+    prog.style.transition = 'none';
+    prog.style.width = '0%';
+    void prog.offsetWidth;
+    prog.style.transition = `width ${DUR}ms linear`;
+    prog.style.width = '100%';
+  };
+  const show = (n) => {
+    idx = (n + slides.length) % slides.length;
+    slides.forEach((s, i) => {
+      s.classList.toggle('active', i === idx);
+      s.setAttribute('aria-hidden', i === idx ? 'false' : 'true');
+    });
+    dots.forEach((d, i) => d.classList.toggle('on', i === idx));
+    restartProgress();
+  };
+  const start = () => {
+    if (timer || reduce) return;
+    timer = setInterval(() => { if (Date.now() - t0 >= DUR) show(idx + 1); }, 200);
+  };
+  const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
+
+  root.addEventListener('mouseenter', stop);
+  root.addEventListener('mouseleave', () => { t0 = Date.now(); start(); });
+  dots.forEach((d, i) => d.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); show(i); }));
+  $$('.hc-arrow', root).forEach((b) => b.addEventListener('click', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    show(idx + (b.classList.contains('prev') ? -1 : 1));
+  }));
+  // 触屏滑动
+  let tx = 0;
+  root.addEventListener('touchstart', (e) => { tx = e.touches[0].clientX; }, { passive: true });
+  root.addEventListener('touchend', (e) => {
+    const dx = e.changedTouches[0].clientX - tx;
+    if (Math.abs(dx) > 40) show(idx + (dx < 0 ? 1 : -1));
+  }, { passive: true });
+  restartProgress();
+  start();
+}
+
+function startSaleCountdown() {
+  const box = $('#sl-sale');
+  if (!box) return;
+  const end = Number(box.dataset.end);
+  const elD = $('#cd-d'); const elH = $('#cd-h'); const elM = $('#cd-m'); const elS = $('#cd-s');
+  const left = $('#sale-left');
+  const pad = (n) => String(n).padStart(2, '0');
+  const tick = () => {
+    const ms = end - Date.now();
+    if (ms <= 0) {
+      [elD, elH, elM, elS].forEach((el) => { if (el) el.textContent = '00'; });
+      if (left) left.textContent = '已结束';
+      clearInterval(timer);
+      return;
+    }
+    const d = Math.floor(ms / 86400000);
+    const h = Math.floor((ms % 86400000) / 3600000);
+    const m = Math.floor((ms % 3600000) / 60000);
+    const s = Math.floor((ms % 60000) / 1000);
+    if (elD) elD.textContent = pad(d);
+    if (elH) elH.textContent = pad(h);
+    if (elM) elM.textContent = pad(m);
+    if (elS) elS.textContent = pad(s);
+    if (left) left.textContent = `${d} 天 ${h} 小时 ${m} 分`;
+  };
+  tick();
+  const timer = setInterval(tick, 1000);
+}
+
+async function renderHome(pre) {
+  const root = $('#sl-main');
+  let data;
+  try {
+    // 首屏数据在 boot() 里已与 /api/meta 并行发起（pre.home）；没有预取时才现拉。骨架屏来自模板静态 HTML，等待期间不清空
+    data = await ((pre && pre.home) || api('home?region=' + encodeURIComponent(region())));
+  } catch (e) {
+    root.innerHTML = `<div class="error">数据暂不可用：${esc(e.message)}</div>`;
+    return;
+  }
+  root.innerHTML = renderHomeSkeleton(data);
+  root.removeAttribute('aria-busy');
+  const hero = $('#sl-hero');
+  if (hero) initCarousel(hero);
+  startSaleCountdown();
+  initReveal(root);
+  initCountUp(root);
+}
+
+// ---------------------------------------------------------------------------
+// 折扣中心
+// ---------------------------------------------------------------------------
+const GENRES = ['动作', '冒险', '角色扮演', '策略', '模拟', '独立', '休闲', '体育', '竞速', '大型多人在线'];
+
+async function renderDeals(pre) {
+  const root = $('#sl-main');
+  const state = dealsInitState();
+
+  root.innerHTML = `
+  <div class="section" style="margin-top:22px">
+    <div class="section-head"><h2>折扣中心</h2><span class="sub">${esc(regionName(state.region))} 现价 · 默认按口碑热度展示好评佳作，可按折扣/价格/人气排序</span></div>
+    <div class="panel toolbar">
+      <input class="search-input" id="f-q" placeholder="游戏名关键字" value="${esc(state.q)}" style="width:200px">
+      <select class="select" id="f-disc">
+        ${[0, 20, 40, 50, 60, 70, 80, 90].map((v) => `<option value="${v}"${v === state.minDiscount ? ' selected' : ''}>${v === 0 ? '全部折扣' : '≥ ' + v + '%'}</option>`).join('')}
+      </select>
+      <select class="select" id="f-genre">
+        <option value="">全部类型</option>
+        ${GENRES.map((g) => `<option value="${esc(g)}"${g === state.genre ? ' selected' : ''}>${esc(g)}</option>`).join('')}
+      </select>
+      <select class="select" id="f-price">
+        ${[['', '不限价格'], ['25', '≤ ¥25'], ['50', '≤ ¥50'], ['100', '≤ ¥100'], ['200', '≤ ¥200']]
+    .map(([v, l]) => `<option value="${v}"${v === state.maxPrice ? ' selected' : ''}>${l}</option>`).join('')}
+      </select>
+      <select class="select" id="f-sort">
+        ${[['discount', '折扣优先'], ['hot', '口碑热度'], ['price', '价格从低到高'], ['players', '在线人数'], ['rating', '好评率'], ['ends', '最快结束']]
+    .map(([v, l]) => `<option value="${v}"${v === state.sort ? ' selected' : ''}>${l}</option>`).join('')}
+      </select>
+      <button class="select" id="f-go" style="cursor:pointer;border-color:var(--line-strong);color:var(--txt-strong)">筛选</button>
+      <span class="sub" id="f-count" style="margin-left:auto;color:var(--txt-mute);font-size:12.5px"></span>
+    </div>
+    <div id="sl-list">${SK.deals()}</div>
+    <div class="pager" id="sl-pager"></div>
+  </div>`;
+
+  const apply = () => {
+    const u = new URL(location.href);
+    const p = new URLSearchParams();
+    p.set('region', state.region);
+    if (state.q) p.set('q', state.q);
+    if (state.minDiscount) p.set('minDiscount', String(state.minDiscount));
+    if (state.genre) p.set('genre', state.genre);
+    if (state.maxPrice) p.set('maxPrice', state.maxPrice);
+    if (state.sort && state.sort !== 'hot') p.set('sort', state.sort);
+    if (state.page > 1) p.set('page', String(state.page));
+    u.search = p.toString();
+    history.replaceState(null, '', u.toString());
+  };
+
+  const load = async (prePromise) => {
+    apply();
+    const list = $('#sl-list');
+    // 首屏：boot() 已并行预取（prePromise），保留 markup 里画好的骨架；翻页 / 筛选：用骨架替换旧列表
+    if (!prePromise) list.innerHTML = SK.deals();
+    let data;
+    try {
+      data = await (prePromise || api('deals?' + dealsQs(state)));
+    } catch (e) {
+      list.innerHTML = `<div class="error">加载失败：${esc(e.message)}</div>`;
+      return;
+    }
+    root.removeAttribute('aria-busy');
+    $('#f-count').textContent = `共 ${data.total} 条`;
+    list.innerHTML = data.items.length
+      ? `<div class="grid cols-4">${data.items.map((x, i) => card(x, { delay: (i % 8) * 35 })).join('')}</div>`
+      : '<div class="empty">没有符合条件的折扣，试试放宽筛选条件。</div>';
+    initReveal(list);
+    const pages = Math.max(1, Math.ceil(data.total / data.size));
+    $('#sl-pager').innerHTML = pages > 1 ? `
+      <button id="pg-prev" ${state.page <= 1 ? 'disabled' : ''}>上一页</button>
+      <span class="pg">${state.page} / ${pages}</span>
+      <button id="pg-next" ${state.page >= pages ? 'disabled' : ''}>下一页</button>` : '';
+    const prev = $('#pg-prev');
+    const next = $('#pg-next');
+    if (prev) prev.onclick = () => { state.page--; load(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+    if (next) next.onclick = () => { state.page++; load(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  };
+
+  $('#f-go').onclick = () => {
+    state.q = $('#f-q').value.trim();
+    state.minDiscount = Number($('#f-disc').value) || 0;
+    state.genre = $('#f-genre').value;
+    state.maxPrice = $('#f-price').value;
+    state.sort = $('#f-sort').value;
+    state.page = 1;
+    load();
+  };
+  $('#f-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#f-go').click(); });
+  load(pre && pre.deals);
+}
+
+// ---------------------------------------------------------------------------
+// 排行榜
+// ---------------------------------------------------------------------------
+async function renderRank(pre) {
+  const root = $('#sl-main');
+  const state = rankInitState();
+  const TABS = [['players', '在线人数'], ['discount', '折扣力度'], ['rating', '好评率'], ['low', '史低在售']];
+  // 「史低在售」= 现价达到史低（优先对照 hub 收录的 ITAD 国区全时段史低；无外部参照时按本站观测史低），按热度（评论数）排序
+  root.innerHTML = `
+  <div class="section" style="margin-top:22px">
+    <div class="section-head"><h2>排行榜</h2><span class="sub">在线人数来自 Steam 公开榜单 · 好评率仅统计 ≥500 评价的游戏 · 史低在售按口碑热度排序（对照 ITAD 国区史低）</span></div>
+    <div class="toolbar panel">
+      <div class="seg" id="sl-tabs">${TABS.map(([k, l]) => `<button data-type="${k}" class="${k === state.type ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <span class="sub" style="margin-left:auto;color:var(--txt-mute);font-size:12.5px">${esc(regionName(state.region))}</span>
+    </div>
+    <div id="sl-rank">${SK.rank()}</div>
+  </div>`;
+
+  const load = async (prePromise) => {
+    const u = new URL(location.href);
+    u.searchParams.set('type', state.type);
+    history.replaceState(null, '', u.toString());
+    const box = $('#sl-rank');
+    box.innerHTML = SK.rank();
+    let data;
+    try {
+      data = await (prePromise || api('rank?' + rankQs(state.type, state.region)));
+    } catch (e) {
+      box.innerHTML = `<div class="error">加载失败：${esc(e.message)}</div>`;
+      return;
+    }
+    root.removeAttribute('aria-busy');
+    box.innerHTML = data.items.length
+      ? `<div class="rows">${data.items.map((x, i) => regionRow(x, i + 1)).join('')}</div>`
+      : '<div class="empty">该榜单暂无数据（可能需要下一轮抓取）。</div>';
+  };
+  $('#sl-tabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-type]');
+    if (!btn) return;
+    state.type = btn.dataset.type;
+    for (const b of $('#sl-tabs').children) b.classList.toggle('on', b.dataset.type === state.type);
+    load();
+  });
+  load(pre && pre.rank);
+}
+
+// ---------------------------------------------------------------------------
+// 地区低价
+// ---------------------------------------------------------------------------
+async function renderRegion(pre) {
+  const root = $('#sl-main');
+  let overview;
+  let lows;
+  try {
+    // 两个接口并行（原先串行两个 RTT）；首屏已在 boot() 预取
+    [overview, lows] = await Promise.all([
+      (pre && pre.overview) || api('regions'),
+      (pre && pre.lows) || api('region-lows?base=' + encodeURIComponent(region()) + '&limit=24'),
+    ]);
+  } catch (e) {
+    root.innerHTML = `<div class="error">加载失败：${esc(e.message)}</div>`;
+    return;
+  }
+  const cards = (overview.items || []).map((r) => `
+    <a class="panel region-card rv" href="${esc(BASE + '/deals?region=' + r.cc)}">
+      <div class="n">${regionFlag(r.cc, 'flag-lg')}${esc(r.name)}<span class="rc-code">${esc(String(r.cc).toUpperCase())}</span></div>
+      <div class="k">${num(r.deals)}</div>
+      <div class="l">在售特惠 · 均值 ${esc(cny(r.avgCny))} · ${esc(r.currency || '')}</div>
+    </a>`).join('');
+
+  const rows = (lows.items || []).map((x) => `
+    <a class="row" href="${esc(BASE + '/' + x.url)}">
+      ${x.header ? `<img class="thumb" loading="lazy" src="${esc(x.header)}" alt="">` : ''}
+      <span class="grow">
+        <span class="t">${esc(x.title)}</span>
+        <span class="s">${esc(regionName(x.region))} ${esc(cny(x.priceCny))} → ${esc(regionName(x.best.region))} ${esc(cny(x.best.priceCny))}</span>
+      </span>
+      <span class="p">
+        <span class="now">省 ${esc(cny(x.best.saveCny))}</span><br>
+        <span class="save-off">-${esc(x.best.savePct)}%</span>
+      </span>
+    </a>`).join('');
+
+  root.innerHTML = `
+  <div class="section" style="margin-top:22px">
+    <div class="section-head"><h2>地区总览</h2><span class="sub">各区在售特惠数量与均价（人民币折算，按当日汇率）</span>
+      <span class="head-links"><a class="more fx-entry" href="${esc(BASE + '/fx')}" title="Steam 汇率换算与报价评估">${ICON.fx}汇率换算</a></span></div>
+    <div class="region-grid">${cards || '<div class="empty">暂无地区数据</div>'}</div>
+  </div>
+  <div class="section">
+    <div class="section-head"><h2>比 ${esc(regionName(region()))} 更便宜</h2><span class="sub">同一款游戏，最低价区比本区便宜 15% 以上</span>
+      <a class="more" href="${esc(BASE + '/deals?region=' + region())}">看本区折扣 →</a></div>
+    ${rows ? `<div class="rows">${rows}</div>` : '<div class="empty">当前没有明显跨区价差（或数据尚未覆盖多区）。</div>'}
+  </div>
+  <div class="section">
+    <div class="panel" style="padding:18px 20px">
+      <strong style="color:var(--txt-strong)">口径说明</strong>
+      <ul style="color:var(--txt-dim);font-size:13px;line-height:1.7;margin:8px 0 0;padding-left:18px">
+        <li>跨区折算按 <strong>当日汇率</strong> 折算人民币，不含各国税费差异与支付渠道手续费。</li>
+        <li>低价区不代表一定能买到：部分游戏存在<strong>区域限制 / 锁区 / 语言限制</strong>，购买前请自行确认。</li>
+        <li>土耳其、阿根廷等区自 2023 年起已由 Steam 改为美元计价，本页按商店实际计价币种展示。</li>
+        <li>本站只聚合公开价格信息，<strong>不提供代购、不提供任何账号或支付服务</strong>。</li>
+      </ul>
+    </div>
+  </div>`;
+  root.removeAttribute('aria-busy');
+  initReveal(root);
+}
+
+// ---------------------------------------------------------------------------
+// 锁区游戏（国区未售）
+// ---------------------------------------------------------------------------
+function lockedCard(it) {
+  const meta = [];
+  if (it.genre) meta.push(esc(it.genre));
+  if (it.rating !== null && it.rating !== undefined) meta.push(`${esc(pct(it.rating))} 好评`);
+  if (it.reviewCount) meta.push(`${esc(num(it.reviewCount))} 篇评测`);
+  if (it.releaseDate) meta.push(esc(String(it.releaseDate).slice(0, 4)) + ' 年');
+  const deals = (it.deals || []).slice(0, 4);
+  const regions = deals.map((d, i) => `<span class="lp-chip${i === 0 && !d.isFree ? ' min' : ''}">${esc(regionShort(d.region))} <b>${d.isFree ? '免费' : esc(cny(d.priceCny))}</b></span>`).join('');
+  const best = it.isFree
+    ? '<span class="lc-best free">免费开玩</span>'
+    : `<span class="lc-best">${esc(cny(it.minCny))}</span>`;
+  const bestLabel = it.isFree
+    ? '国区未售 · 外区可免费游玩'
+    : `外区最低${it.minRegion ? ' · ' + esc(regionShort(it.minRegion)) : ''}`;
+  const badge = it.maxDiscount > 0 ? `<span class="discount-badge">-${Math.round(it.maxDiscount)}%</span>` : '';
+  return `
+  <a class="lcard rv" href="${esc(BASE + '/game/' + it.appid)}">
+    <div class="lc-media">
+      ${it.header ? `<img loading="lazy" src="${esc(it.header)}" alt="" onerror="this.style.display='none'">` : ''}
+      ${badge}
+      <span class="chip-locked">${esc(it.categoryLabel || '国区未售')}</span>
+    </div>
+    <div class="lc-body">
+      <div class="lc-title">${esc(it.title)}</div>
+      <div class="lc-meta">${meta.join(' <span class="dot">·</span> ') || '国区商店未售'}</div>
+      <div class="lc-price">
+        <span class="lp-label">${bestLabel}</span>
+        ${best}
+      </div>
+      ${regions ? `<div class="lc-regions">${regions}${(it.deals || []).length > 4 ? `<span class="lp-chip">+${(it.deals || []).length - 4} 区</span>` : ''}</div>` : ''}
+      <div class="lc-foot"><span>查看全部地区对照 →</span></div>
+    </div>
+  </a>`;
+}
+
+function lockedRow(it) {
+  const sub = [it.categoryLabel, it.genre,
+    it.rating !== null && it.rating !== undefined ? pct(it.rating) + ' 好评' : null,
+    it.reviewCount ? num(it.reviewCount) + ' 评测' : null].filter(Boolean).map(esc).join(' · ');
+  const price = it.hasPrice
+    ? (it.isFree
+      ? '<span class="now">免费开玩</span>'
+      : `<span class="now">${esc(cny(it.minCny))}</span><br><span class="save-off">${esc(regionShort(it.minRegion || ''))} 最低</span>`)
+    : '<span class="noprice">暂无外区实时价</span>';
+  return `
+  <a class="row" href="${esc(BASE + '/game/' + it.appid)}">
+    ${it.header ? `<img class="thumb" loading="lazy" src="${esc(it.header)}" alt="" onerror="this.style.display='none'">` : ''}
+    <span class="grow">
+      <span class="t">${esc(it.title)}</span>
+      <span class="s">${sub || 'Steam App ' + it.appid}</span>
+    </span>
+    <span class="p">${price}</span>
+  </a>`;
+}
+
+async function renderLocked(pre) {
+  const root = $('#sl-main');
+  const state = lockedInitState();
+  const defaultSort = () => (state.view === 'priced' ? 'discount' : 'price');
+  const SORTS = [['discount', '折扣最大'], ['price', '外区最低价'], ['reviews', '评测最多'], ['rating', '好评最高'], ['name', '名称 A→Z']];
+
+  root.innerHTML = `
+  <div class="locked-head rv">
+    <div class="lh-kicker">REGION LOCKED · 国区未售</div>
+    <h1>锁区游戏 <span class="tag-locked" style="font-size:13px">国区商店未售</span></h1>
+    <div class="lh-sub" id="lk-sub"><span class="skeleton sk-line" style="display:inline-block;width:min(300px,70%);height:14px;vertical-align:middle"></span></div>
+    <div class="locked-stats" id="lk-stats"></div>
+  </div>
+  <div class="panel toolbar" style="margin-top:18px">
+    <div class="seg" id="lk-view">
+      <button type="button" data-view="priced" class="${state.view === 'priced' ? 'on' : ''}">外区有价</button>
+      <button type="button" data-view="all" class="${state.view === 'all' ? 'on' : ''}">完整锁区名单</button>
+    </div>
+    <select class="select" id="lk-cat"><option value="">全部类别</option></select>
+    <select class="select" id="lk-genre">
+      <option value="">全部类型</option>
+      ${GENRES.map((g) => `<option value="${esc(g)}"${g === state.genre ? ' selected' : ''}>${esc(g)}</option>`).join('')}
+    </select>
+    <select class="select" id="lk-sort">
+      ${SORTS.map(([v, l]) => `<option value="${v}"${v === state.sort ? ' selected' : ''}>${l}</option>`).join('')}
+    </select>
+    <input class="search-input" id="lk-q" placeholder="搜锁区游戏名…" value="${esc(state.q)}" style="width:180px">
+    <button class="select" id="lk-go" style="cursor:pointer;border-color:var(--line-strong);color:var(--txt-strong)">筛选</button>
+    <span id="lk-count" style="margin-left:auto;color:var(--txt-mute);font-size:12.5px"></span>
+  </div>
+  <div id="lk-list">${SK.locked(state.view)}</div>
+  <div class="pager" id="lk-pager"></div>
+  <div class="panel locked-note">
+    <strong>口径说明</strong>
+    <ul>
+      <li><strong>锁区名单</strong>来自 data-hub 收录的公开锁区名单（国区不可购 / 已停售 / 区域变体 / 其他），共数千款；多为老游戏、停售作品或仅在部分区域发行的版本。</li>
+      <li><strong>外区有价</strong>指本站抓取时国区商店无价格、但 14 个外区中有实际价格行的游戏；外区最低价按<strong>抓取当日汇率</strong>折算人民币，不含税费与支付手续费。</li>
+      <li>名单里大量条目当前<strong>没有外区实时价格</strong>（不在本站抓取候选集内），页面如实显示「暂无外区实时价」，不编造价格。</li>
+      <li>锁区游戏能否购买取决于账号所在区、支付方式与商店策略；本站只聚合公开信息，<strong>不提供代购或任何绕过区域限制的服务</strong>。</li>
+    </ul>
+  </div>`;
+
+  const applyUrl = () => {
+    const u = new URL(location.href);
+    const p = new URLSearchParams();
+    p.set('region', state.region || region());
+    if (state.view === 'all') p.set('view', 'all');
+    if (state.category) p.set('category', state.category);
+    if (state.genre) p.set('genre', state.genre);
+    if (state.sort && state.sort !== defaultSort()) p.set('sort', state.sort);
+    if (state.q) p.set('q', state.q);
+    if (state.page > 1) p.set('page', String(state.page));
+    u.search = p.toString();
+    history.replaceState(null, '', u.toString());
+  };
+
+  const fillHeader = (data) => {
+    const st = data.stats || {};
+    $('#lk-sub').innerHTML = `共 <b>${num(st.unionTotal)}</b> 款 · 国区未售 · 其中 <b>${num(st.withPrice)}</b> 款已同步外区实时价`;
+    const chips = [
+      `<span class="ls-chip accent">外区有价 <b>${num(st.withPrice)}</b></span>`,
+      ...(st.categories || []).map((c) => `<span class="ls-chip">${esc(c.label)} <b>${num(c.count)}</b></span>`),
+      `<span class="ls-chip danger">锁区名单合计 <b>${num(st.unionTotal)}</b></span>`,
+    ];
+    $('#lk-stats').innerHTML = chips.join('');
+    const sel = $('#lk-cat');
+    if (sel && sel.options.length <= 1) {
+      for (const c of (st.categories || [])) {
+        const opt = document.createElement('option');
+        opt.value = c.key;
+        opt.textContent = `${c.label}（${c.count}）`;
+        if (c.key === state.category) opt.selected = true;
+        sel.appendChild(opt);
+      }
+    }
+  };
+
+  const load = async (prePromise) => {
+    applyUrl();
+    const box = $('#lk-list');
+    // 首屏保留 markup 里已画的骨架；翻页 / 切视图 / 筛选时用骨架替换旧列表
+    if (!prePromise) box.innerHTML = SK.locked(state.view);
+    let data;
+    try {
+      data = await (prePromise || api('locked?' + lockedQs(state)));
+    } catch (e) {
+      box.innerHTML = `<div class="error">加载失败：${esc(e.message)}</div>`;
+      return;
+    }
+    fillHeader(data);
+    root.removeAttribute('aria-busy');
+    $('#lk-count').textContent = `共 ${num(data.total)} 条`;
+    if (!data.items.length) {
+      box.innerHTML = `<div class="empty">没有符合条件的锁区游戏，试试切换「完整锁区名单」或放宽筛选。</div>`;
+      $('#lk-pager').innerHTML = '';
+      return;
+    }
+    if (state.view === 'priced') {
+      box.innerHTML = `<div class="locked-grid">${data.items.map((x) => lockedCard(x)).join('')}</div>`;
+      initReveal(box);
+      $('#lk-pager').innerHTML = '';
+    } else {
+      box.innerHTML = `<div class="rows">${data.items.map((x) => lockedRow(x)).join('')}</div>`;
+      const pages = Math.max(1, Math.ceil(data.total / data.size));
+      $('#lk-pager').innerHTML = pages > 1 ? `
+        <button id="lk-prev" ${state.page <= 1 ? 'disabled' : ''}>上一页</button>
+        <span class="pg">${state.page} / ${pages}</span>
+        <button id="lk-next" ${state.page >= pages ? 'disabled' : ''}>下一页</button>` : '';
+      const prev = $('#lk-prev');
+      const next = $('#lk-next');
+      if (prev) prev.onclick = () => { state.page--; load(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+      if (next) next.onclick = () => { state.page++; load(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+    }
+  };
+
+  const readFilters = () => {
+    state.category = $('#lk-cat').value;
+    state.genre = $('#lk-genre').value;
+    state.sort = $('#lk-sort').value;
+    state.q = $('#lk-q').value.trim();
+    state.page = 1;
+    load();
+  };
+  $('#lk-go').onclick = readFilters;
+  $('#lk-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') readFilters(); });
+  $('#lk-cat').onchange = readFilters;
+  $('#lk-genre').onchange = readFilters;
+  $('#lk-sort').onchange = readFilters;
+  $('#lk-view').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-view]');
+    if (!btn || btn.dataset.view === state.view) return;
+    state.view = btn.dataset.view;
+    state.page = 1;
+    for (const b of $('#lk-view').children) b.classList.toggle('on', b.dataset.view === state.view);
+    // 「完整名单」默认按外区最低价排序也一样合理；「外区有价」没有折扣排序时保持现有排序
+    load();
+  });
+  initReveal(root);
+  load(pre && pre.locked);
+}
+
+// ---------------------------------------------------------------------------
+// 详情
+// ---------------------------------------------------------------------------
+async function renderGame(pre) {
+  const root = $('#sl-main');
+  const appid = gameAppid();
+  let g;
+  try {
+    // 模板里的骨架屏保持到数据到达（首屏已在 boot() 与 /api/meta 并行预取）
+    g = await ((pre && pre.game) || api('game/' + encodeURIComponent(appid)));
+  } catch (e) {
+    root.innerHTML = `<div class="error">加载失败：${esc(e.message)}</div>`;
+    return;
+  }
+  if (!g || g.error) {
+    root.innerHTML = '<div class="error">没有这款游戏的记录（可能不在本轮抓取的候选集内）。</div>';
+    return;
+  }
+  // 静态镜像的 game.html 是通用壳（抓壳时标题写死），拿到真实游戏后同步修正标签页标题与摘要
+  document.title = `${g.title} · 全区价格与折扣 · SteamLive`;
+  const descMeta = document.querySelector('meta[name="description"]');
+  if (descMeta) descMeta.setAttribute('content', `${g.title} 在 Steam 各区价格、折扣与史低对比，实时汇总国区与全球低价区。`);
+  const heroImg = g.hero || g.header || '';
+  const lockTxt = g.lockedLabel && g.lockedLabel !== '国区未售' ? '国区未售 · ' + g.lockedLabel : '国区未售';
+  const priceHtml = g.locked
+    ? `<span class="tag-locked" style="position:static;font-size:13px">${esc(lockTxt)}</span>
+       <span class="locked-note">国区商店未售${g.cheapest ? `，外区最低 <b>${esc(regionShort(g.cheapest.region))} ${esc(cny(g.cheapest.priceCny))}</b>` : ''}（共 ${g.prices.length} 个区有价格记录）</span>`
+    : (g.isFree
+      ? '<span class="free">免费游玩</span>'
+      : `<span class="big">${esc(money(g.priceLocal, g.currency || 'CNY'))}</span>
+       ${g.originalLocal && g.originalLocal > g.priceLocal ? `<span class="was">${esc(money(g.originalLocal, g.currency || 'CNY'))}</span>` : ''}
+       ${g.discount > 0 ? `<span class="discount-badge" style="position:static">-${Math.round(g.discount)}%</span>` : ''}
+       ${g.discountEnd ? `<span class="end">剩余 ${esc(fromNow(g.discountEnd))}（${esc(fmtTime(g.discountEnd))} 截止）</span>` : ''}`);
+
+  const rows = (g.prices || []).map((p) => `
+    <tr class="${p.isCheapest ? 'best' : ''}">
+      <td>${regionFlag(p.region)}<span class="rp-cell">${esc(p.regionName)}</span>${p.isCheapest ? ' <span class="tag-low">最低</span>' : ''}</td>
+      <td class="num">${p.isFree ? '免费' : esc(money(p.priceLocal, p.currency))}</td>
+      <td class="num">${p.discount > 0 ? '-' + Math.round(p.discount) + '%' : '—'}</td>
+      <td class="num">${esc(cny(p.priceCny))}</td>
+      <td class="num">${esc(p.lowCny !== null && p.lowCny !== undefined ? cny(p.lowCny) : '—')}</td>
+      <td>${p.discountEnd ? esc(fromNow(p.discountEnd)) : '—'}</td>
+    </tr>`).join('');
+
+  root.innerHTML = `
+  <div class="game-hero">
+    ${heroImg ? `<img class="bg" src="${esc(heroImg)}" alt="" ${g.header && g.header !== heroImg ? `onerror="this.onerror=null;this.src='${esc(g.header)}'"` : ''}>` : ''}
+    <div class="veil"></div>
+    <div class="inner">
+      <h1>${esc(g.title)}${g.locked ? ' <span class="tag-locked" style="font-size:13px">国区未售</span>' : ''}</h1>
+      <div class="meta">
+        ${(g.genresAll || []).slice(0, 4).map((x) => `<span>${esc(x)}</span>`).join('')}
+        ${g.rating !== null && g.rating !== undefined ? `<span>${esc(pct(g.rating))} 好评${g.reviewLabel ? '（' + esc(g.reviewLabel) + '）' : ''}</span>` : ''}
+        ${g.reviewCount ? `<span>${esc(num(g.reviewCount))} 篇评测</span>` : ''}
+        ${g.releaseDate ? `<span>${esc(String(g.releaseDate).slice(0, 10))}</span>` : ''}
+        ${g.players ? `<span>${esc(num(g.players))} 人在线</span>` : ''}
+      </div>
+      <div class="price-box">${priceHtml}</div>
+    </div>
+  </div>
+
+  <div class="section grid cols-2" style="align-items:start">
+    <div class="panel" style="padding:18px 20px">
+      <strong style="color:var(--txt-strong)">全区价格${g.locked ? '（国区未售 · 无国区价格行）' : ''}</strong>
+      <div style="overflow:auto;margin-top:10px">
+        <table class="table">
+          <thead><tr><th>区域</th><th class="num">本币价</th><th class="num">折扣</th><th class="num">折合 ¥</th><th class="num">史低 ¥</th><th>剩余</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="6" class="empty">暂无价格</td></tr>'}</tbody>
+        </table>
+      </div>
+      <div style="color:var(--txt-mute);font-size:12px;margin-top:10px">
+        商城原价与折扣取 Steam 商店接口原文；折合人民币按当日汇率；「史低」为本站观测到的最低折合价（不是官方史低）。
+      </div>
+    </div>
+    <div class="panel" style="padding:18px 20px">
+      <strong style="color:var(--txt-strong)">简介</strong>
+      <p style="color:var(--txt-dim);font-size:13.5px;line-height:1.7">${esc(g.shortDesc || '暂无简介')}</p>
+      <div style="color:var(--txt-mute);font-size:13px;line-height:1.9">
+        ${(g.developers || []).length ? `<div>开发商：${esc(g.developers.join(' / '))}</div>` : ''}
+        ${(g.publishers || []).length ? `<div>发行商：${esc(g.publishers.join(' / '))}</div>` : ''}
+        ${g.low ? `<div>本站观测史低：${esc(cny(g.low.cny))}（${esc(regionShort(g.low.region || 'cn'))}）</div>` : ''}
+        ${g.cheapest ? `<div>当前最低价区：${esc(regionName(g.cheapest.region))} ${esc(cny(g.cheapest.priceCny))}${g.cheapest.saveCny > 0 ? `（比本区省 ${esc(cny(g.cheapest.saveCny))}）` : ''}</div>` : ''}
+        ${g.locked ? `<div>锁区状态：${esc(g.lockedLabel || '国区未售')}</div>` : ''}
+      </div>
+      <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">
+        <a class="select" style="text-decoration:none" href="${esc(g.steamUrl)}" target="_blank" rel="noopener">Steam 商店页 ↗</a>
+        <a class="select" style="text-decoration:none" href="${esc(BASE + '/deals?region=' + region())}">返回折扣中心</a>
+        ${g.locked ? `<a class="select" style="text-decoration:none" href="${esc(BASE + '/locked')}">返回锁区游戏</a>` : ''}
+      </div>
+    </div>
+  </div>`;
+  root.removeAttribute('aria-busy');
+}
+
+// ---------------------------------------------------------------------------
+// 资讯：折扣汇总帖列表 + 帖子详情（游戏卡片直达 Steam 商店）
+// ---------------------------------------------------------------------------
+const CATEGORY_LABEL = { digest: '折扣汇总', seasonal: '季节特卖', weekly: '每周精选' };
+
+function newsCard(n, opts = {}) {
+  const cat = CATEGORY_LABEL[n.category] || '折扣汇总';
+  const cover = n.cover ? `<img loading="lazy" src="${esc(n.cover)}" alt="${esc(n.title)}">` : '';
+  const delay = opts.delay ? ` style="--d:${opts.delay}ms"` : '';
+  const when = fmtTime(n.publishAt);
+  return `
+  <a class="ncard rv${opts.big ? ' big' : ''}"${delay} href="${esc(BASE + '/news/' + n.slug)}">
+    <div class="nc-media">${cover}<span class="nc-cat">${esc(cat)}</span></div>
+    <div class="nc-body">
+      <div class="nc-title">${esc(n.title)}</div>
+      ${n.subtitle ? `<div class="nc-sub">${esc(n.subtitle)}</div>` : (n.excerpt ? `<div class="nc-excerpt">${esc(n.excerpt)}…</div>` : '')}
+      <div class="nc-meta">
+        <span>${esc(when)}</span>
+        <span class="dot">·</span><span>${esc(num(n.gameCount))} 款游戏</span>
+        <span class="nc-more">阅读全文 →</span>
+      </div>
+    </div>
+  </a>`;
+}
+
+async function renderNews(pre) {
+  const root = $('#sl-main');
+  const state = newsInitState();
+
+  const load = async (prePromise) => {
+    const u = new URL(location.href);
+    if (state.page > 1) u.searchParams.set('page', String(state.page)); else u.searchParams.delete('page');
+    history.replaceState(null, '', u.toString());
+    let data;
+    try {
+      if (prePromise) data = await prePromise;
+      else {
+        root.innerHTML = `<div class="news-head"><div class="nh-kicker">DEALS DIGEST · 特惠资讯</div><h1>Steam 折扣汇总帖</h1></div>${SK.news()}`;
+        data = await api('news?' + newsQs(state));
+      }
+    } catch (e) {
+      root.innerHTML = `<div class="error">资讯加载失败：${esc(e.message)}</div>`;
+      return;
+    }
+    const pages = Math.max(1, Math.ceil((data.total || 0) / (data.size || 12)));
+    root.innerHTML = `
+    <div class="news-head">
+      <div class="nh-kicker">DEALS DIGEST · 特惠资讯</div>
+      <h1>Steam 折扣汇总帖</h1>
+      <p class="nh-sub">每周由后台任务基于当轮折扣数据自动整理：<b>简短导语 + 折扣游戏清单</b>，卡片带封面、价格与折扣标签，点击直达 Steam 商店。每篇帖子都有独立链接，方便分享。目前共 <b>${esc(num(data.total || 0))}</b> 篇。</p>
+    </div>
+    ${(data.items || []).length
+      ? `<div class="news-list">${data.items.map((n, i) => newsCard(n, { delay: (i % 4) * 60, big: true })).join('')}</div>`
+      : '<div class="empty">还没有资讯帖子——等第一次折扣汇总帖发布后就会出现在这里。</div>'}
+    ${pages > 1 ? `<div class="pager" id="nw-pager">
+      <button id="nw-prev" ${state.page <= 1 ? 'disabled' : ''}>上一页</button>
+      <span class="pg">${state.page} / ${pages}</span>
+      <button id="nw-next" ${state.page >= pages ? 'disabled' : ''}>下一页</button>
+    </div>` : ''}`;
+    const prev = $('#nw-prev'); const next = $('#nw-next');
+    if (prev) prev.onclick = () => { state.page = Math.max(1, state.page - 1); load(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+    if (next) next.onclick = () => { state.page += 1; load(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+    initReveal(root);
+    root.removeAttribute('aria-busy');
+  };
+  load(pre && pre.news);
+}
+
+function digestCard(g, i) {
+  const off = g.isFree ? '免费' : (g.discount > 0 ? `-${Math.round(g.discount)}%` : '');
+  const meta = [g.genre, g.reviewLabel, g.players ? num(g.players) + ' 人在线' : null].filter(Boolean).map(esc).join(' · ');
+  const priceHtml = g.isFree
+    ? '<span class="dg-now free">免费</span>'
+    : `<span class="dg-now">${esc(cny(g.priceCny))}</span>${(g.originalCny !== null && g.originalCny !== undefined && g.originalCny > g.priceCny) ? `<span class="dg-was">${esc(cny(g.originalCny))}</span>` : ''}${g.isLowest ? '<span class="tag-low">史低</span>' : ''}`;
+  return `
+  <a class="dg-item rv" style="--d:${Math.min(i, 10) * 40}ms" href="${esc(g.steamUrl)}" target="_blank" rel="noopener">
+    <span class="dg-idx${i < 3 ? ' top' : ''}">${i + 1}</span>
+    <span class="dg-row">
+      <span class="dg-media">
+        ${g.header ? `<img loading="lazy" src="${esc(g.header)}" alt="${esc(g.title)}">` : ''}
+        ${off ? `<span class="discount-badge">${esc(off)}</span>` : ''}
+      </span>
+      <span class="dg-info">
+        <span class="dg-title">${esc(g.title)}</span>
+        <span class="dg-meta">${meta}</span>
+        <span class="dg-price">${priceHtml}</span>
+      </span>
+      <span class="dg-side">
+        ${g.rating !== null && g.rating !== undefined ? `<span class="dg-rate"><b>${esc(pct(g.rating))}</b> 好评</span>` : ''}
+        ${g.reviewCount ? `<span class="dg-rev">${esc(num(g.reviewCount))} 篇评测</span>` : ''}
+        <span class="dg-go">Steam 商店 ↗</span>
+      </span>
+    </span>
+  </a>`;
+}
+
+function copyShareLink(btn) {
+  const url = location.origin + location.pathname;
+  const done = (ok) => {
+    btn.classList.add('ok');
+    btn.innerHTML = ok ? '✓ 链接已复制，去分享吧' : '复制失败，请手动复制地址栏';
+    setTimeout(() => { btn.classList.remove('ok'); btn.innerHTML = ICON.share + ' 复制分享链接'; }, 1800);
+  };
+  const fallback = () => {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = url; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta); done(ok);
+    } catch (e) { done(false); }
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(() => done(true)).catch(fallback);
+  } else fallback();
+}
+
+async function renderPost(pre) {
+  const root = $('#sl-main');
+  if (postMissing()) {
+    root.innerHTML = `
+    <div class="post-missing panel">
+      <div class="nh-kicker">404 · NOT FOUND</div>
+      <h1>帖子不存在或尚未到发布时间</h1>
+      <p>这篇文章可能已经下线，或者是一篇定时发布的折扣汇总帖——到点后会自动出现在资讯栏目。</p>
+      <a class="btn-primary" href="${esc(BASE + '/news')}">查看全部资讯 →</a>
+    </div>`;
+    root.removeAttribute('aria-busy');
+    return;
+  }
+  let p;
+  try {
+    p = await ((pre && pre.post) || api('news/' + encodeURIComponent(postSlug())));
+  } catch (e) {
+    root.innerHTML = `<div class="error">帖子加载失败：${esc(e.message)}</div>`;
+    return;
+  }
+  const games = p.games || [];
+  const paras = String(p.intro || '').split(/\n{2,}/).map((s) => s.trim()).filter(Boolean);
+  const bodyParas = String(p.body || '').split(/\n{2,}/).map((s) => s.trim()).filter(Boolean);
+  const tags = (p.tags || []).map((t) => `<span class="pt-tag">${esc(t)}</span>`).join('');
+  const coverImg = p.cover
+    ? `<div class="post-cover"><img src="${esc(p.cover)}" alt="${esc(p.title)}"><div class="pc-veil"></div></div>`
+    : '';
+  const lowCount = games.filter((g) => g.isLowest).length;
+
+  root.innerHTML = `
+  <article class="post-wrap">
+    <header class="post-hero">
+      <div class="post-crumb"><a href="${esc(BASE + '/news')}">← 返回资讯</a><span class="dot">·</span><span>折扣汇总帖</span></div>
+      <div class="pt-tags">${tags}</div>
+      <h1>${esc(p.title)}</h1>
+      ${p.subtitle ? `<p class="post-sub">${esc(p.subtitle)}</p>` : ''}
+      <div class="post-meta">
+        <span>${esc(fmtTime(p.publishAt))} 发布</span>
+        <span class="dot">·</span><span>${esc(num(p.gameCount || games.length))} 款游戏</span>
+        ${lowCount ? `<span class="dot">·</span><span>其中 ${lowCount} 款史低</span>` : ''}
+        <button class="share-btn" id="pt-share" type="button">${ICON.share} 复制分享链接</button>
+      </div>
+    </header>
+    ${coverImg}
+    <section class="post-intro">
+      ${paras.map((t) => `<p>${esc(t)}</p>`).join('')}
+    </section>
+    <section class="dg-list" aria-label="折扣游戏列表">
+      ${games.map((g, i) => digestCard(g, i)).join('') || '<div class="empty">这篇帖子没有游戏卡片</div>'}
+    </section>
+    ${bodyParas.length ? `<section class="post-body">${bodyParas.map((t) => `<p>${esc(t)}</p>`).join('')}</section>` : ''}
+    <div class="post-note">
+      <b>价格说明：</b>卡片中的价格为国区折后价快照（抓取当日折合人民币），可能随 Steam 调价或汇率波动变化，购买前请以 Steam 商店页面为准。
+      卡片点击后跳转 Steam 商店对应游戏页；促销数据由 SteamLive 每日 02:30 / 12:30 同步。
+    </div>
+    <div class="post-actions">
+      <button class="share-btn" id="pt-share2" type="button">${ICON.share} 复制分享链接</button>
+      <a class="btn-ghost" href="${esc(BASE + '/news')}">← 全部资讯</a>
+      <a class="btn-ghost" href="${esc(BASE + '/deals?region=' + encodeURIComponent(region()))}">去折扣中心 →</a>
+    </div>
+  </article>
+  <section class="section" id="pt-more"></section>`;
+  for (const id of ['pt-share', 'pt-share2']) {
+    const b = $('#' + id);
+    if (b) b.addEventListener('click', () => copyShareLink(b));
+  }
+  initReveal(root);
+  root.removeAttribute('aria-busy');
+
+  // 「更多资讯」次要区块：不阻塞正文，失败就静默省略
+  try {
+    const list = await ((pre && pre.newsList) || api('news?page=1&size=4'));
+    const more = (list.items || []).filter((n) => n.slug !== p.slug).slice(0, 3);
+    const box = $('#pt-more');
+    if (box && more.length) {
+      box.innerHTML = `<div class="section-head"><h2>更多资讯</h2><span class="sub">每篇独立链接，欢迎分享</span>
+        <a class="more" href="${esc(BASE + '/news')}">全部资讯 →</a></div>
+        <div class="news-grid">${more.map((n, i) => newsCard(n, { delay: i * 60 })).join('')}</div>`;
+      initReveal(box);
+    }
+  } catch (e) { /* ignore */ }
+}
+
+// ---------------------------------------------------------------------------
+// 启动：先并行发起「页面首屏 API」与「/api/meta」，不再串行等 meta 回来才去拉页面数据
+// ---------------------------------------------------------------------------
+(async function boot() {
+  const pre = prefetchForPage();
+  let meta = null;
+  try {
+    meta = await fetch(BASE + '/api/meta', { headers: { Accept: 'application/json' } }).then((r) => (r.ok ? r.json() : null));
+  } catch (e) { meta = null; }
+  const regions = (meta && meta.regions) || [];
+  // 只存纯名称（不带 emoji 国旗 —— Windows 会把 🇨🇳 渲染成字母 CN）；需要旗帜的地方用 regionFlag(cc) 内联 SVG
+  window.__SL_REGIONS__ = Object.fromEntries(regions.map((r) => [r.cc, r.name]));
+  window.__SL_META__ = { lastRun: meta && meta.lastRun, firstSeen: Date.now() };
+  renderChrome(regions, regions);
+  initSpotlight();
+  const main = $('#sl-main');
+  try {
+    if (PAGE === 'home') await renderHome(pre);
+    else if (PAGE === 'deals') await renderDeals(pre);
+    else if (PAGE === 'rank') await renderRank(pre);
+    else if (PAGE === 'region') await renderRegion(pre);
+    else if (PAGE === 'locked') await renderLocked(pre);
+    else if (PAGE === 'game') await renderGame(pre);
+    else if (PAGE === 'news') await renderNews(pre);
+    else if (PAGE === 'post') await renderPost(pre);
+  } catch (e) {
+    main.innerHTML = `<div class="error">页面渲染失败：${esc(e.message)}</div>`;
+  }
+  main.removeAttribute('aria-busy');
+})();

@@ -1,0 +1,195 @@
+/* ===========================================================================
+   SteamLive · 主题「极光夜航 / Aurora」
+   ---------------------------------------------------------------------------
+   第三个站点主题：默认主题（Steam 经典，app.css）与赛博朋克（theme.css）之外的
+   青绿极光配色。全部走 app.css 的 token 覆盖，加载不依赖 theme.css；
+   只在 html[data-skin="aurora"] 时生效，深 / 浅两套。
+   =========================================================================== */
+
+html[data-skin="aurora"] {
+  color-scheme: dark;
+  --bg: #06111c;
+  --bg-0: #06111c;
+  --bg-1: #0a1926;
+  --bg-2: #0f2434;
+  --panel: #0c1c29;
+  --panel-solid: #0c1c29;
+  --panel-hi: rgba(94, 234, 212, .06);
+  --line: #1c3a4d;
+  --line-strong: rgba(94, 234, 212, .58);
+  --topbar-bg: rgba(6, 17, 28, .88);
+  --topbar-bd: rgba(94, 234, 212, .16);
+  --txt: #e6f6f6;
+  --txt-strong: #f4fffd;
+  --txt-dim: #a9cad0;
+  --txt-mute: #7a9aa6;
+  --accent: #5eead4;
+  --accent-2: #8ff5e4;
+  --accent-glow: rgba(94, 234, 212, .4);
+  --accent-ink: #04211d;
+  --purple: #a78bfa;
+  --cyan: #7dd3fc;
+  --good: #5eead4;
+  --good-2: #86efac;
+  --price: #86efac;
+  --warn: #fbbf24;
+  --danger: #fb7185;
+  --danger-text: #fda4af;
+  --danger-soft-bg: rgba(251, 113, 133, .16);
+  --danger-soft-bd: rgba(251, 113, 133, .5);
+  --danger-soft-fg: #ffe4e6;
+  --lime-soft-bg: rgba(134, 239, 172, .1);
+  --lime-soft-bd: rgba(134, 239, 172, .45);
+  --input-bg: #081824;
+  --input-bd: #1f3f52;
+  --kbd-bg: #0c2231;
+  --row-bg: #0c1c29;
+  --row-hover: #112939;
+  --tile-bg: linear-gradient(180deg, #102a3b, #0c1d2a);
+  --ncard-bg: #0c1c29;
+  --seg-bg: #081824;
+  --seg-hover: rgba(94, 234, 212, .08);
+  --seg-on-bg: rgba(94, 234, 212, .2);
+  --seg-on-fg: #f0fffd;
+  --seg-on-shadow: inset 0 1px 0 rgba(255, 255, 255, .12);
+  --chip-bg: rgba(6, 20, 30, .6);
+  --chip-bd: rgba(125, 211, 252, .22);
+  --ghost-bg: rgba(94, 234, 212, .07);
+  --ghost-bd: rgba(94, 234, 212, .42);
+  --ghost-fg: #dcfffb;
+  --ghost-hover-bg: rgba(94, 234, 212, .16);
+  --accent-soft: rgba(94, 234, 212, .12);
+  --accent-line: rgba(94, 234, 212, .34);
+  --spot: rgba(94, 234, 212, .13);
+  --ring: rgba(94, 234, 212, .24);
+  --prose: #cfe6e8;
+  --sk-1: rgba(94, 234, 212, .06);
+  --sk-2: rgba(94, 234, 212, .16);
+  --err-bg: rgba(251, 113, 133, .12);
+  --err-bd: rgba(251, 113, 133, .45);
+  --err-fg: #ffe4e6;
+  --scroll-thumb: #1c3a4d;
+  --glow-1: rgba(45, 212, 191, .18);
+  --glow-2: rgba(167, 139, 250, .13);
+  --glow-3: rgba(56, 189, 248, .09);
+  --aurora-1: rgba(45, 212, 191, .2);
+  --aurora-2: rgba(139, 92, 246, .17);
+  --grid-line: rgba(125, 211, 252, .05);
+  --bar-top: rgba(94, 234, 212, .95);
+  --bar-bot: rgba(94, 234, 212, .2);
+  --bar-hot-top: #a78bfa;
+  --bar-hot-bot: rgba(167, 139, 250, .28);
+  --sale-shadow: 0 18px 50px rgba(2, 10, 18, .55), inset 0 1px 0 rgba(255, 255, 255, .08);
+  --radius: 14px;
+  --radius-lg: 18px;
+  --shadow: 0 10px 30px rgba(2, 10, 18, .45);
+  --shadow-hover: 0 14px 38px rgba(2, 10, 18, .55), 0 0 0 1px rgba(94, 234, 212, .32);
+  --grad-text: linear-gradient(110deg, #eafffb 0%, #5eead4 48%, #a78bfa 100%);
+  --grad-primary: linear-gradient(105deg, #7ff5e1, #3ec8d8);
+  --grad-off: linear-gradient(120deg, #fde68a 0%, #fbbf24 48%, #5eead4 100%);
+  --grad-kpi-good: linear-gradient(110deg, #fef3c7 0%, #fbbf24 52%, #5eead4 100%);
+}
+
+html[data-skin="aurora"][data-theme="light"] {
+  color-scheme: light;
+  --bg: #eef6f5;
+  --bg-0: #eef6f5;
+  --bg-1: #ffffff;
+  --bg-2: #ffffff;
+  --panel: #ffffff;
+  --panel-solid: #ffffff;
+  --panel-hi: rgba(15, 143, 134, .04);
+  --line: #d3e4e3;
+  --line-strong: #1f8a83;
+  --topbar-bg: rgba(255, 255, 255, .9);
+  --topbar-bd: #cfe3e2;
+  --txt: #17323a;
+  --txt-strong: #0d242b;
+  --txt-dim: #33545e;
+  --txt-mute: #5d7c86;
+  --accent: #0f8f86;
+  --accent-2: #0c766f;
+  --accent-glow: rgba(15, 143, 134, .28);
+  --accent-ink: #ffffff;
+  --purple: #6d5bd0;
+  --cyan: #0e8fa8;
+  --good: #0e8f6f;
+  --good-2: #6ee7b7;
+  --price: #0b7a5e;
+  --warn: #a15c00;
+  --danger: #c62828;
+  --danger-text: #b3261e;
+  --danger-soft-bg: #fdeceb;
+  --danger-soft-bd: #f0b8b2;
+  --danger-soft-fg: #a4281f;
+  --lime-soft-bg: rgba(110, 231, 183, .22);
+  --lime-soft-bd: rgba(14, 143, 111, .38);
+  --input-bg: #ffffff;
+  --input-bd: #c4dcdb;
+  --kbd-bg: #eaf4f3;
+  --row-bg: #ffffff;
+  --row-hover: #eff8f7;
+  --tile-bg: #ffffff;
+  --ncard-bg: #ffffff;
+  --seg-bg: #e4f0ef;
+  --seg-hover: rgba(15, 143, 134, .07);
+  --seg-on-bg: #ffffff;
+  --seg-on-fg: #0f8f86;
+  --seg-on-shadow: 0 1px 3px rgba(20, 80, 90, .16);
+  --chip-bg: #f0f8f7;
+  --chip-bd: #cfe4e3;
+  --ghost-bg: #ffffff;
+  --ghost-bd: #a9d3d0;
+  --ghost-fg: #17323a;
+  --ghost-hover-bg: #e4f5f3;
+  --accent-soft: #e0f5f2;
+  --accent-line: #9ddbd5;
+  --spot: rgba(15, 143, 134, .08);
+  --ring: rgba(15, 143, 134, .18);
+  --prose: #1f3d44;
+  --sk-1: #e4efee;
+  --sk-2: #f3faf9;
+  --err-bg: #fdeceb;
+  --err-bd: #f0b8b2;
+  --err-fg: #8f1d15;
+  --scroll-thumb: #b7d3d1;
+  --glow-1: rgba(94, 234, 212, .22);
+  --glow-2: rgba(167, 139, 250, .1);
+  --glow-3: rgba(56, 189, 248, .06);
+  --aurora-1: rgba(94, 234, 212, .14);
+  --aurora-2: rgba(167, 139, 250, .1);
+  --grid-line: rgba(15, 143, 134, .05);
+  --bar-top: #0f8f86;
+  --bar-bot: rgba(15, 143, 134, .3);
+  --bar-hot-top: #6d5bd0;
+  --bar-hot-bot: rgba(109, 91, 208, .32);
+  --sale-shadow: 0 14px 34px rgba(20, 80, 90, .18), inset 0 1px 0 rgba(255, 255, 255, .08);
+  --shadow: 0 4px 14px rgba(20, 80, 90, .08);
+  --shadow-hover: 0 14px 30px rgba(20, 80, 90, .16), 0 0 0 1px #9ddbd5;
+  --grad-text: linear-gradient(110deg, #0d3b46 0%, #0f8f86 52%, #6d5bd0 100%);
+  --grad-primary: linear-gradient(105deg, #7ff5e1, #3ec8d8);
+  --grad-off: linear-gradient(120deg, #0e8f6f 0%, #0f8f86 50%, #6d5bd0 100%);
+  --grad-kpi-good: linear-gradient(110deg, #0e8f6f 0%, #0f8f86 50%, #6d5bd0 100%);
+}
+
+/* 细节：极光主题专属的渐变品牌标 / 顶栏底边 / 浅色锁区头图 */
+html[data-skin="aurora"] .brand-mark {
+  background: linear-gradient(135deg, #9ff7ea, #3ec8d8 55%, #8b9cf7);
+  color: #04211d;
+  box-shadow: 0 4px 16px rgba(62, 200, 216, .38), inset 0 1px 0 rgba(255, 255, 255, .55);
+}
+html[data-skin="aurora"] .topbar::after {
+  background: linear-gradient(90deg, transparent 2%, rgba(94, 234, 212, .8) 20%, rgba(125, 211, 252, .5) 36%, rgba(167, 139, 250, .78) 58%, transparent 98%);
+  opacity: .85;
+}
+html[data-skin="aurora"][data-theme="light"] .locked-head {
+  background:
+    radial-gradient(ellipse 70% 120% at 6% 0%, rgba(15, 143, 134, .12), transparent 58%),
+    radial-gradient(ellipse 60% 110% at 94% 100%, rgba(109, 91, 208, .12), transparent 62%),
+    linear-gradient(120deg, #ffffff 0%, #f2fbfa 46%, #f6f4ff 100%);
+}
+html[data-skin="aurora"][data-theme="light"] .locked-head::after {
+  background: linear-gradient(90deg, transparent 4%, rgba(15, 143, 134, .7) 26%, rgba(109, 91, 208, .75) 66%, transparent 96%);
+}
+html[data-skin="aurora"] .hc-dots button.on { background: linear-gradient(90deg, #7ff5e1, #3ec8d8); }
+html[data-skin="aurora"] .site-toast { border-color: rgba(94, 234, 212, .5); }

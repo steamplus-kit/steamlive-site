@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<base href="__BASE__">
+<title>__TITLE__</title>
+<meta name="description" content="__DESC__">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#0c1019">
+<script>(function(){try{var d=document.documentElement,t=localStorage.getItem('sl.theme')==='light'?'light':'dark',s=localStorage.getItem('sl.skin');if(s&&/^[a-z]+$/.test(s))d.setAttribute('data-skin',s);if(t==='light')d.setAttribute('data-theme','light');var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#f3f7fc':'#0c1019');}catch(e){}})();</script>
+<link rel="stylesheet" href="assets/app.css?v=11">
+<link rel="stylesheet" href="assets/fx.css?v=8">
+<link rel="stylesheet" href="assets/theme.css?v=11" id="sl-cyber-css" media="not all">
+<link rel="stylesheet" href="assets/skins.css?v=11">
+<link rel="stylesheet" href="assets/theme-picker.css?v=11">
+<script>(function(){try{if(document.documentElement.getAttribute('data-skin')==='cyber'){var l=document.getElementById('sl-cyber-css');if(l)l.setAttribute('media','all');}}catch(e){}})();</script>
+__HEAD__
+</head>
+<body data-page="fx">
+<div id="sl-header"></div>
+<main class="wrap" id="sl-main">
+  <div class="fx-page">
+    <div class="fx-hero">
+      <div class="fx-brand">
+        <h1>汇率换算 · 报价评估</h1>
+        <p>即期中间价 + Steam 参考价双锚点 · 多币种换算 · 充值报价公平性评估 · 与 SteamLive 地区低价同一套参照</p>
+      </div>
+      <div class="fx-actions">
+        <label class="fx-main-ccy"><span>主货币</span><select id="fxMainCcy" class="fx-select" aria-label="设置主货币"></select></label>
+        <button id="fxRefresh" class="btn-primary fx-refresh" type="button" title="强制刷新汇率">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>
+          刷新汇率
+        </button>
+      </div>
+    </div>
+
+    <div class="fx-status" id="fxStatus" role="status" aria-live="polite">
+      <span><span class="dot" id="fxDot"></span><b id="fxStatusText">正在获取汇率…</b></span>
+      <span class="sep">|</span>
+      <span>即期锚：<b id="fxSpotSrc">—</b></span>
+      <span class="sep">|</span>
+      <span>Steam 参考：<b id="fxSteamSrc">—</b></span>
+      <span id="fxWarn" class="warnline"></span>
+    </div>
+
+    <div class="fx-grid">
+      <!-- 换算器 -->
+      <section class="panel fx-card" id="fxConvCard">
+        <h2>货币换算</h2>
+        <p class="fx-sub">按即期市场中间价换算，缺汇率的币种显示「—」而不返回 0（unknown ≠ 0）</p>
+        <div class="fx-conv-row">
+          <div class="fx-field fx-amount">
+            <label for="fxAmount">金额</label>
+            <input id="fxAmount" class="fx-input" type="number" min="0" step="any" value="100" inputmode="decimal">
+          </div>
+          <div class="fx-field">
+            <label for="fxFrom">从</label>
+            <select id="fxFrom" class="fx-select"></select>
+          </div>
+          <div class="fx-field fx-swap-wrap">
+            <button id="fxSwap" class="fx-swap" type="button" title="互换币种" aria-label="互换币种">⇄</button>
+          </div>
+          <div class="fx-field">
+            <label for="fxTo">到</label>
+            <select id="fxTo" class="fx-select"></select>
+          </div>
+        </div>
+        <div class="fx-result">
+          <div class="cap" id="fxResultCap">换算结果</div>
+          <div class="val" id="fxResultVal">—</div>
+          <div class="rev" id="fxResultRev">正在加载汇率…</div>
+        </div>
+        <div class="fx-chips" id="fxChips"></div>
+      </section>
+
+      <!-- 报价评估 -->
+      <section class="panel fx-card" id="fxQuoteCard">
+        <h2>汇率报价评估</h2>
+        <p class="fx-sub">行规口径：每 100 单位外币收多少人民币，对比双锚点判公平性</p>
+        <div class="fx-quote-row">
+          <div class="fx-field">
+            <label for="fxQCcy">外币币种</label>
+            <select id="fxQCcy" class="fx-select"></select>
+          </div>
+          <div class="fx-field">
+            <label for="fxQFace">面值（单位）</label>
+            <input id="fxQFace" class="fx-input" type="number" min="0" step="any" value="100" inputmode="decimal">
+          </div>
+          <div class="fx-field">
+            <label for="fxQPay">报价（人民币）</label>
+            <input id="fxQPay" class="fx-input" type="number" min="0" step="any" value="655" inputmode="decimal">
+          </div>
+        </div>
+        <div class="fx-field">
+          <label for="fxQArrive">到账率（可选，%），用于盈亏平衡与风险评估</label>
+          <input id="fxQArrive" class="fx-input" type="number" min="0" max="100" step="any" placeholder="留空则不评估到账风险" inputmode="decimal">
+        </div>
+        <div class="fx-band-row">
+          <span class="fx-band tq-band-unknown" id="fxQBand">缺汇率</span>
+          <span class="fx-band-hint" id="fxQBandHint">等待汇率数据</span>
+        </div>
+        <div id="fxQMetrics"></div>
+        <p class="fx-hint">色带以 Steam 参考价为优先基准，缺失时退用即期牌价；两者皆无则判「缺汇率」，绝不硬算。溢价 / 让利仅相对参考锚点，非实际成交价。</p>
+      </section>
+    </div>
+
+    <!-- 全币种看板 -->
+    <section class="panel fx-card fx-board">
+      <div class="fx-board-head">
+        <h2>全币种看板</h2>
+        <span class="note" id="fxBoardNote">以主货币为基准 · 即期中间价</span>
+      </div>
+      <div class="fx-cu-grid" id="fxBoard"></div>
+    </section>
+
+    <!-- 本站折算快照（/api/fx） -->
+    <section class="panel fx-card fx-snap" id="fxSnapCard">
+      <div class="fx-board-head">
+        <h2>SteamLive 折算快照</h2>
+        <span class="note" id="fxSnapNote">每日 02:30 / 12:30 抓取时用于把各区本币价折成人民币（open.er-api）</span>
+      </div>
+      <div class="fx-snap-list" id="fxSnapList"><span class="fx-snap-empty">正在读取快照…</span></div>
+    </section>
+
+    <p class="fx-foot">
+      数据来源：即期锚 Frankfurter(ECB) → jsDelivr currency-api → open.er-api（多源回退 + 新鲜度校验）；Steam 参考锚 api.augmentedSteam.com。
+      汇率引擎与报价评估为 <code>steam-userscripts/shared/fx-core.lib.js</code> / <code>topup-quote.lib.js</code> 的逐字节副本（与 <code>steam-tools/fx-tool</code> 同源）。
+      本工具仅供决策参考，不构成交易报价；第三方汇率 ≠ Steam 实际执行结算价。
+    </p>
+  </div>
+</main>
+<div id="sl-footer"></div>
+<script src="assets/app.js?v=11"></script>
+<script src="assets/fx-core.lib.js?v=8"></script>
+<script src="assets/topup-quote.lib.js?v=8"></script>
+<script src="assets/fx.js?v=8"></script>
+</body>
+</html>

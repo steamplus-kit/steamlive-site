@@ -1,0 +1,16 @@
+node_modules/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.db
+*.db-*
+*.log
+*.jsonl.gz
+.env
+.env.*
+data/
+.workbuddy/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
