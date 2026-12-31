@@ -2,7 +2,7 @@
 
 公开的 Steam 促销信息聚合站：**特惠排行 · 热卖打折 · 地区低价 · 锁区游戏 · 全区比价 · 汇率换算 · 折扣汇总资讯**。
 
-- 线上示例：<https://hub.leansoftx.com/steamlive/>
+- 线上示例：[https://hub.leansoftx.com/steamlive/](https://steamvault.cn/)
 - 运行形态：零 npm 依赖的 Node.js HTTP 服务（静态页面 + JSON API），以**只读**方式访问本地 SQLite 读模型，请求期不写库、不跨库 join、不做汇率换算。
 - 开源协议说明：本仓库为 SteamLive 网站源码归档；Valve、Steam 及其游戏素材版权归各自权利人所有。本站为非官方公开价格信息聚合，不提供代购、登录代理或代付。
 
