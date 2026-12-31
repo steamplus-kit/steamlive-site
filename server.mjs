@@ -1,31 +1,21 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * SteamLive · 公开促销聚合站
+ * SteamLive · 公开促销聚合站（跨平台：Windows / Linux / macOS）
  * ===========================================================================
- * 零依赖 Node HTTP 服务（与 data-hub / mod-finder 同一套部署形态）：
- *   数据：C:\sqlite-data\steamlive.sqlite（由 data-hub 的 steamlive-deals 源维护，只读）
- *   形态：静态页面 + JSON API；页面在 /steamlive/ 前缀下运行，反代由 IIS 负责
+ * 零依赖 Node HTTP 服务：静态页面 + JSON API，路径前缀默认 /steamlive（--base 可调）。
  *
- * 用法：
+ * 用法（推荐用环境变量或项目根目录 .env 配置，避免密钥暴露在进程命令行中）：
  *   node server.mjs [--port=19001] [--host=127.0.0.1] [--base=/steamlive]
- *                   [--db=C:\sqlite-data\steamlive.sqlite] [--log=file]
+ *                   [--db=<读模型库路径>] [--hub=<主库路径>]
  *
- * 路由：
- *   GET /steamlive/                 首页
- *   GET /steamlive/deals            折扣中心（筛选/排序/分页）
- *   GET /steamlive/rank             排行榜（在线人数 / 折扣 / 评分 / 史低）
- *   GET /steamlive/region           地区低价
- *   GET /steamlive/locked           锁区游戏（国区未售 / 外区有价）
- *   GET /steamlive/news             资讯（折扣汇总帖列表）
- *   GET /steamlive/news/<slug>      资讯帖子详情（每篇独立链接，可分享；定时帖到期才可见）
- *   GET /steamlive/game/<appid>     游戏详情（各区比价）
- *   GET /steamlive/api/*            JSON
- *   GET /steamlive/health           健康探针
+ * 默认数据库路径：<项目目录>/data/steamlive.sqlite 与 <项目目录>/data/hub.sqlite
+ * API 防护：支持 STEAMLIVE_API_TOKEN（Bearer/X-API-Key）与 STEAMLIVE_API_SECRET
+ *          （绑定 IP+UA 的 HMAC 短期票据），并支持按客户端 IP 限流与同源校验。
  *
  * 纪律：
- *   · 读不到数据就如实说「数据准备中」（503 + not_ready），绝不返回假数据。
- *   · 请求期只读、只缓存（60s 内存），不写库、不改任何状态。
+ *   · 读不到数据就如实返回 503 not_ready，绝不返回假数据。
+ *   · 请求期不写业务状态；不向外回显服务器文件路径、SQL 错误或内部堆栈。
  */
 
 import http from 'node:http';
@@ -35,35 +25,29 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import store from './lib/store.mjs';
 import * as news from './lib/news.mjs';
+import { resolveConfig, parseFlags } from './lib/config.mjs';
+import {
+    safeEqual, clientIp, issueTicket, verifyTicket, RateLimiter, isOriginAllowed,
+} from './lib/security.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const flags = parseFlags();
+const CFG = resolveConfig(flags);
 
-const argv = process.argv.slice(2);
-const flags = {};
-for (const a of argv) {
-    if (!a.startsWith('--')) continue;
-    const eq = a.indexOf('=');
-    if (eq > 0) flags[a.slice(2, eq)] = a.slice(eq + 1);
-    else flags[a.slice(2)] = true;
-}
-
-const PORT = Number(flags.port || process.env.STEAMLIVE_PORT || 19001);
-const HOST = String(flags.host || process.env.STEAMLIVE_HOST || '127.0.0.1');
-const BASE = normalizeBase(flags.base || process.env.STEAMLIVE_BASE || '/steamlive');
-const DB_FILE = String(flags.db || process.env.STEAMLIVE_DB || 'C:/sqlite-data/steamlive.sqlite');
-// 只读：锁区名单（region_blocked）与元数据（app）来自 data-hub 主库；缺失时锁区页自动降级
-const HUB_FILE = String(flags.hub || process.env.STEAMLIVE_HUB_DB || 'C:/sqlite-data/hub.sqlite');
-const LOG_FILE = flags.log || process.env.STEAMLIVE_LOG || null;
+const PORT = CFG.PORT;
+const HOST = CFG.HOST;
+const BASE = CFG.BASE;
+const DB_FILE = CFG.DB_FILE;
+// 只读：锁区名单（region_blocked）与元数据来自可选主库；缺失时锁区页自动降级
+const HUB_FILE = CFG.HUB_FILE;
+const LOG_FILE = CFG.LOG_FILE;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const STARTED_AT = Date.now();
-const CACHE_TTL = Number(flags.cacheTtl || process.env.STEAMLIVE_CACHE_TTL || 60) * 1000;
+const CACHE_TTL = CFG.CACHE_TTL_MS;
+const AUTH_ENABLED = Boolean(CFG.API_TOKEN || CFG.API_SECRET);
 
-function normalizeBase(v) {
-    let s = String(v || '').trim();
-    if (!s.startsWith('/')) s = '/' + s;
-    if (s.length > 1 && s.endsWith('/')) s = s.slice(0, -1);
-    return s === '/' ? '' : s;
-}
+const apiLimiter = new RateLimiter({ limit: CFG.RATE_LIMIT_RPM });
+const ticketLimiter = new RateLimiter({ limit: CFG.TICKET_RATE_LIMIT_RPM });
 
 // ---------------------------------------------------------------------------
 // 日志
@@ -122,22 +106,26 @@ function cached(key, fn) {
 // ---------------------------------------------------------------------------
 // 响应工具
 // ---------------------------------------------------------------------------
-function sendJson(req, res, status, obj) {
+function sendJson(req, res, status, obj, extraHeaders = {}, privateCache = false) {
     const body = Buffer.from(JSON.stringify(obj), 'utf8');
-    // 只有 200 才允许浏览器缓存；404/405/500/503 必须 no-store（否则错误会被缓存住）
-    sendBuffer(req, res, status, body, 'application/json; charset=utf-8', status === 200 ? 60 : 0);
+    // 只有 200 才允许浏览器缓存；401/404/405/429/500/503 一律 no-store
+    sendBuffer(req, res, status, body, 'application/json; charset=utf-8', status === 200 ? 60 : 0, extraHeaders, privateCache);
 }
 
-function sendBuffer(req, res, status, body, type, cacheSeconds) {
+function sendBuffer(req, res, status, body, type, cacheSeconds, extraHeaders = {}, privateCache = false) {
     const cc = cacheSeconds > 0
         ? (type.startsWith('application/json')
-            ? `public, max-age=${cacheSeconds}, stale-while-revalidate=300`
+            ? (privateCache ? `private, max-age=${cacheSeconds}` : `public, max-age=${cacheSeconds}, stale-while-revalidate=300`)
             : `public, max-age=${cacheSeconds}`)
         : 'no-store';
     const headers = {
         'Content-Type': type,
         'Cache-Control': cc,
         'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'SAMEORIGIN',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+        ...(type.startsWith('application/json') ? { 'X-Robots-Tag': 'noindex, nofollow' } : {}),
+        ...extraHeaders,
     };
     const accept = String(req.headers['accept-encoding'] || '');
     if (accept.includes('gzip') && body.length > 1024 && /json|javascript|css|html/.test(type)) {
@@ -169,14 +157,15 @@ function loadTemplate(name) {
 function htmlPage(req, res, name, opts = {}) {
     const tpl = loadTemplate(name);
     if (tpl === null) {
-        sendBuffer(req, res, 500, Buffer.from('template missing: ' + name), 'text/plain; charset=utf-8', 0);
+        sendBuffer(req, res, 500, Buffer.from('service error', 'utf8'), 'text/plain; charset=utf-8', 0);
         return;
     }
+    const authMeta = CFG.API_SECRET ? '<meta name="sl-auth" content="ticket">' : '';
     const html = tpl
         .replace(/__BASE__/g, BASE + '/')
         .replace(/__TITLE__/g, escapeHtml(opts.title || 'SteamLive 特惠雷达 · Steam 特惠排行、热卖折扣与地区低价'))
-        .replace(/__DESC__/g, escapeHtml(opts.desc || 'Steam 季节特卖活动、折扣排行、热卖打折、14 区低价对照与锁区游戏名单 —— 数据来自本地 data-hub'))
-        .replace(/__HEAD__/g, opts.head || '');
+        .replace(/__DESC__/g, escapeHtml(opts.desc || 'Steam 季节特卖活动、折扣排行、热卖打折、14 区低价对照与锁区游戏名单'))
+        .replace(/__HEAD__/g, authMeta + (opts.head || ''));
     sendBuffer(req, res, opts.status || 200, Buffer.from(html, 'utf8'), 'text/html; charset=utf-8', 0);
 }
 
@@ -187,44 +176,151 @@ function escapeHtml(s) {
 }
 
 // ---------------------------------------------------------------------------
+// API 鉴权与限流
+// ---------------------------------------------------------------------------
+function hasValidApiToken(req) {
+    if (!CFG.API_TOKEN) return false;
+    const auth = String(req.headers.authorization || '');
+    const m = auth.match(/^Bearer\s+(.+)$/i);
+    const bearer = m ? m[1].trim() : '';
+    const keyHeader = String(req.headers['x-api-key'] || '').trim();
+    return Boolean((bearer && safeEqual(bearer, CFG.API_TOKEN)) || (keyHeader && safeEqual(keyHeader, CFG.API_TOKEN)));
+}
+
+function checkApiAuth(req, ip) {
+    if (!AUTH_ENABLED) return { ok: true };
+    if (hasValidApiToken(req)) return { ok: true, via: 'token' };
+    if (CFG.API_SECRET) {
+        if (!isOriginAllowed(req, { trustProxy: CFG.TRUST_PROXY, allowedOrigins: CFG.ALLOWED_ORIGINS })) {
+            return { ok: false, status: 403, error: 'forbidden' };
+        }
+        const ticket = req.headers['x-api-ticket'];
+        const v = verifyTicket(ticket, { secret: CFG.API_SECRET, ip, ua: req.headers['user-agent'] || '' });
+        if (v.ok) return { ok: true, via: 'ticket' };
+    }
+    return { ok: false, status: 401, error: 'unauthorized' };
+}
+
+/** 票据签发接口：需配置 API_SECRET；默认拒绝裸 curl 与跨站请求，限制每 IP 签发频率。 */
+function handleTicketIssue(req, res, ip) {
+    if (!CFG.API_SECRET) {
+        sendJson(req, res, 404, { error: 'not_found' });
+        return;
+    }
+    const rl = ticketLimiter.hit('ticket:' + ip);
+    if (!rl.ok) {
+        sendJson(req, res, 429, { error: 'rate_limited' }, { 'Retry-After': String(rl.retryAfterSec) });
+        return;
+    }
+    if (!isOriginAllowed(req, { trustProxy: CFG.TRUST_PROXY, allowedOrigins: CFG.ALLOWED_ORIGINS, requireBrowserHeaders: true })) {
+        sendJson(req, res, 403, { error: 'forbidden' });
+        return;
+    }
+    const issued = issueTicket({
+        secret: CFG.API_SECRET,
+        ttlSec: CFG.TICKET_TTL_SEC,
+        ip,
+        ua: req.headers['user-agent'] || '',
+    });
+    sendJson(req, res, 200, issued, { 'Cache-Control': 'no-store' }, true);
+}
+
+function isPathInside(baseDir, candidate) {
+    let b = path.resolve(baseDir);
+    let c = path.resolve(candidate);
+    if (process.platform === 'win32') { b = b.toLowerCase(); c = c.toLowerCase(); }
+    const rel = path.relative(b, c);
+    return rel !== '' && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+}
+
+function numParam(raw, fallback, min, max) {
+    if (raw === null || raw === undefined || raw === '' || raw === true) return fallback;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, Math.floor(n)));
+}
+
+function floatParam(raw, fallback, min, max) {
+    if (raw === null || raw === undefined || raw === '' || raw === true) return fallback;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, n));
+}
+
+// ---------------------------------------------------------------------------
 // 请求处理
 // ---------------------------------------------------------------------------
 function handle(req, res) {
     const t0 = Date.now();
-    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-    let pathname = decodeURIComponent(url.pathname);
-    if (!pathname.startsWith(BASE || '/')) {
-        // 反代未保留前缀时的兜底（IIS 规则写的是保留前缀，这里只是防御）
-        pathname = BASE + pathname;
+    let url;
+    let pathname;
+    try {
+        url = new URL(req.url, `http://${String(req.headers.host || 'localhost').replace(/[^a-zA-Z0-9.:[\]-]/g, '') || 'localhost'}`);
+        pathname = decodeURIComponent(url.pathname);
+    } catch (e) {
+        sendJson(req, res, 400, { error: 'bad_request' });
+        return;
     }
-    const sub = BASE && pathname.startsWith(BASE) ? (pathname.slice(BASE.length) || '/') : pathname;
+    if (pathname.includes('\0')) {
+        sendJson(req, res, 400, { error: 'bad_request' });
+        return;
+    }
+    const inBase = pathname === BASE || pathname.startsWith(BASE + '/');
+    if (BASE && !inBase) {
+        // 反代未保留前缀时的兜底
+        pathname = BASE + (pathname.startsWith('/') ? pathname : '/' + pathname);
+    }
+    const sub = BASE && (pathname === BASE || pathname.startsWith(BASE + '/'))
+        ? (pathname.slice(BASE.length) || '/')
+        : pathname;
     const route = sub === '' ? '/' : sub;
 
     if (req.method !== 'GET' && req.method !== 'HEAD') {
-        sendJson(req, res, 405, { error: 'method_not_allowed' });
+        sendJson(req, res, 405, { error: 'method_not_allowed' }, { Allow: 'GET, HEAD' });
         return;
     }
 
-    const isPublicEdge = url.searchParams.get('public') === '1';
+    // API 鉴权与限流放在打开数据库 / 业务计算之前，尽早拦截未授权与高频请求
+    if (route.startsWith('/api/')) {
+        const ip = clientIp(req, CFG.TRUST_PROXY);
+        if (route === '/api/auth/ticket') {
+            handleTicketIssue(req, res, ip);
+            return;
+        }
+        const rl = apiLimiter.hit(ip);
+        if (!rl.ok) {
+            sendJson(req, res, 429, { error: 'rate_limited' }, { 'Retry-After': String(rl.retryAfterSec) });
+            log(`429 ${route} rate_limited ${Date.now() - t0}ms`);
+            return;
+        }
+        const auth = checkApiAuth(req, ip);
+        if (!auth.ok) {
+            sendJson(req, res, auth.status, { error: auth.error },
+                auth.status === 401 ? { 'WWW-Authenticate': 'Bearer realm="steamlive-api"' } : {});
+            log(`${auth.status} ${route} ${Date.now() - t0}ms`);
+            return;
+        }
+    }
+
     let db;
     try {
         // 缺文件不能交给 sqlite 去「创建一个空库」—— 那会让站点看起来就绪但全是空数据
         if (!fs.existsSync(DB_FILE)) {
             if (route === '/health') {
                 sendJson(req, res, 200, {
-                    ok: true, ready: false, base: BASE, ...(isPublicEdge ? {} : { db: DB_FILE }), reason: 'db_missing',
+                    ok: true, ready: false, base: BASE, ...(CFG.HEALTH_DETAIL ? { db: DB_FILE } : {}), reason: 'db_missing',
                     uptimeSec: Math.round((Date.now() - STARTED_AT) / 1000),
                 });
                 return;
             }
-            sendJson(req, res, 503, { error: 'db_unavailable', message: '读模型文件还不存在（抓取尚未运行过）' });
+            sendJson(req, res, 503, { error: 'db_unavailable', message: '数据服务尚未就绪，请稍后再试' });
             return;
         }
         db = store.open(DB_FILE);
         store.openHub(HUB_FILE);
     } catch (e) {
         log(`DB open failed: ${e.message}`);
-        sendJson(req, res, 503, { error: 'db_unavailable', message: '读模型打不开（抓取未运行过？）' });
+        sendJson(req, res, 503, { error: 'db_unavailable', message: '数据服务暂时不可用，请稍后再试' });
         return;
     }
     const ready = store.ready(db);
@@ -260,7 +356,7 @@ function handle(req, res) {
             ready,
             base: BASE,
             uptimeSec: Math.round((Date.now() - STARTED_AT) / 1000),
-            ...(isPublicEdge ? {} : { db: DB_FILE }),
+            ...(CFG.HEALTH_DETAIL ? { db: DB_FILE } : {}),
             lastRun: meta.last_run_iso || null,
             counts,
             cache: {
@@ -284,20 +380,20 @@ function handle(req, res) {
     // ---- API ----
     if (route.startsWith('/api/')) {
         if (!ready) {
-            sendJson(req, res, 503, { error: 'not_ready', message: '数据准备中：等待 steamlive-deals 首次抓取完成' });
+            sendJson(req, res, 503, { error: 'not_ready', message: '数据准备中，请稍后再试' }, {}, AUTH_ENABLED);
             log(`503 ${route} ${Date.now() - t0}ms (not ready)`);
             return;
         }
         try {
             const payload = api(route, url.searchParams, db);
             if (payload === undefined) {
-                sendJson(req, res, 404, { error: 'not_found', route });
+                sendJson(req, res, 404, { error: 'not_found' });
             } else {
-                sendJson(req, res, 200, payload);
+                sendJson(req, res, 200, payload, {}, AUTH_ENABLED);
             }
         } catch (e) {
             log(`500 ${route} ${e && e.stack ? e.stack : e}`);
-            sendJson(req, res, 500, { error: 'internal', message: String(e && e.message || e) });
+            sendJson(req, res, 500, { error: 'internal_error' }, {}, AUTH_ENABLED);
         }
         log(`api ${route} ${Date.now() - t0}ms`);
         return;
@@ -396,7 +492,7 @@ function handle(req, res) {
 }
 
 function api(route, qs, db) {
-    const region = qs.get('region') || 'cn';
+    const region = store.normalizeRegion(qs.get('region') || 'cn');
     if (route === '/api/meta') {
         return cached('meta', () => {
             const meta = store.readMeta(db);
@@ -418,8 +514,8 @@ function api(route, qs, db) {
     }
     if (route === '/api/news') {
         const opts = {
-            page: Math.max(1, Number(qs.get('page')) || 1),
-            size: Math.max(1, Math.min(30, Number(qs.get('size')) || 12)),
+            page: numParam(qs.get('page'), 1, 1, 100000),
+            size: numParam(qs.get('size'), 12, 1, 30),
             category: (qs.get('category') || '').slice(0, 24),
         };
         return cached('news:' + JSON.stringify(opts), () => news.listPosts(db, { ...opts, now: Date.now() }));
@@ -433,14 +529,14 @@ function api(route, qs, db) {
     if (route === '/api/deals') {
         const opts = {
             region,
-            minDiscount: qs.get('minDiscount') || 0,
+            minDiscount: floatParam(qs.get('minDiscount'), 0, 0, 100),
             q: (qs.get('q') || '').slice(0, 60),
             genre: (qs.get('genre') || '').slice(0, 20),
-            maxPrice: qs.get('maxPrice') || null,
-            minRating: qs.get('minRating') || null,
-            sort: qs.get('sort') || 'hot',
-            page: qs.get('page') || 1,
-            size: qs.get('size') || 60,
+            maxPrice: floatParam(qs.get('maxPrice'), null, 0, 1e9),
+            minRating: floatParam(qs.get('minRating'), null, 0, 100),
+            sort: (qs.get('sort') || 'hot').slice(0, 16),
+            page: numParam(qs.get('page'), 1, 1, 100000),
+            size: numParam(qs.get('size'), 60, 1, 120),
         };
         const key = 'deals:' + JSON.stringify(opts);
         return cached(key, () => store.deals(db, opts));
@@ -448,8 +544,8 @@ function api(route, qs, db) {
     if (route === '/api/rank') {
         const opts = {
             region,
-            type: qs.get('type') || 'players',
-            limit: qs.get('limit') || 50,
+            type: (qs.get('type') || 'players').slice(0, 16),
+            limit: numParam(qs.get('limit'), 50, 1, 200),
         };
         return cached('rank:' + JSON.stringify(opts), () => store.rank(db, opts));
     }
@@ -457,7 +553,6 @@ function api(route, qs, db) {
         return cached('regions', () => ({ items: store.regionOverview(db), regions: store.listRegions(db) }));
     }
     if (route === '/api/fx') {
-        // 站点抓取阶段（02:30 / 12:30）折算人民币用的汇率快照：1 单位外币 = 多少人民币（缺项不补 0）
         return cached('fx', () => {
             let items = [];
             try {
@@ -471,8 +566,8 @@ function api(route, qs, db) {
         });
     }
     if (route === '/api/region-lows') {
-        const base = qs.get('base') || region;
-        const limit = qs.get('limit') || 24;
+        const base = store.normalizeRegion(qs.get('base') || region);
+        const limit = numParam(qs.get('limit'), 24, 1, 60);
         return cached('rlows:' + base + ':' + limit, () => store.regionLowlights(db, { base, limit }));
     }
     const gm = route.match(/^\/api\/game\/(\d{1,12})$/);
@@ -488,10 +583,10 @@ function api(route, qs, db) {
             q: (qs.get('q') || '').slice(0, 60),
             category: (qs.get('category') || '').slice(0, 24),
             genre: (qs.get('genre') || '').slice(0, 20),
-            sort: qs.get('sort') || 'price',
+            sort: (qs.get('sort') || 'price').slice(0, 16),
             priced: qs.get('priced') === '1' ? '1' : '',
-            page: qs.get('page') || 1,
-            size: qs.get('size') || 24,
+            page: numParam(qs.get('page'), 1, 1, 100000),
+            size: numParam(qs.get('size'), 24, 1, 120),
         };
         return cached('locked:' + JSON.stringify(opts), () => store.locked(db, opts));
     }
@@ -511,10 +606,13 @@ function safeParse(s) {
     try { return JSON.parse(s); } catch (e) { return null; }
 }
 
+const STATIC_EXT_ALLOW = new Set(['.css', '.js', '.svg', '.png', '.jpg', '.jpeg', '.webp', '.ico', '.woff2']);
+
 function serveStatic(req, res, route, t0) {
     const rel = route.replace(/^\/+/, '');
-    const file = path.join(PUBLIC_DIR, rel);
-    if (!file.startsWith(PUBLIC_DIR)) {
+    const file = path.resolve(PUBLIC_DIR, rel);
+    const ext = path.extname(file).toLowerCase();
+    if (!isPathInside(PUBLIC_DIR, file) || !STATIC_EXT_ALLOW.has(ext) || rel.includes('\0')) {
         sendBuffer(req, res, 403, Buffer.from('forbidden', 'utf8'), 'text/plain; charset=utf-8', 0);
         return;
     }
@@ -547,7 +645,7 @@ function serveStatic(req, res, route, t0) {
 //   · 只在启动时跑一次（不是请求期）；--noWarm=1 / STEAMLIVE_NO_WARM=1 可关闭（测试用）
 //   · 启动时顺带 ensureIndexes：幂等建覆盖索引 ix_price_disc_min（缺索引时跨区聚合要 1.2s+）
 // ---------------------------------------------------------------------------
-const NO_WARM = flags.noWarm === true || flags.noWarm === '1' || process.env.STEAMLIVE_NO_WARM === '1';
+const NO_WARM = CFG.NO_WARM;
 const warmState = { done: false, tasks: 0, total: 0, ms: null };
 
 function warmList() {

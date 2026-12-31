@@ -1,6 +1,6 @@
 {
   "name": "steamlive",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "SteamLive —— 公开 Steam 促销信息聚合站（特惠排行 / 热卖打折 / 地区低价）",
   "type": "module",

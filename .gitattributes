@@ -6,5 +6,9 @@
 *.svg text eol=lf
 *.json text eol=lf
 *.md text eol=lf
+*.sh text eol=lf
+*.service text eol=lf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
 *.png binary
 *.jpg binary

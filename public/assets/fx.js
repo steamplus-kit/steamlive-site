@@ -267,11 +267,11 @@
         '<b>1 ' + it.ccy + '</b> = ¥' + fmt(it.cnyPerUnit, 'CNY', { dec: 4 }) + '</span>';
     }).join('');
     if (data.updatedAt) {
-      note.textContent = '每日 02:30 / 12:30 抓取时用于把各区本币价折成人民币（open.er-api）· 最近写入 ' + dateTimeText(data.updatedAt);
+      note.textContent = '每次数据抓取时写入折算汇率（1 外币单位折合人民币）· 最近写入 ' + dateTimeText(data.updatedAt);
     }
   }
   function loadSnap() {
-    fetch(BASE + '/api/fx', { headers: { Accept: 'application/json' } })
+    (window.SLApiFetch ? window.SLApiFetch(BASE + '/api/fx', { headers: { Accept: 'application/json' } }) : fetch(BASE + '/api/fx', { headers: { Accept: 'application/json' } }))
       .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
       .then(function (d) { renderSnap(d); })
       .catch(function () { $('fxSnapList').innerHTML = '<span class="fx-snap-empty">折算快照读取失败（不影响上面的实时换算）</span>'; });

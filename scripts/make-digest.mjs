@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * SteamLive · 打折游戏汇总帖 CLI（技能 steamlive-deals-digest 的执行入口）
+ * SteamLive · 打折游戏汇总帖生成 CLI
  *
  * 用法：
  *   node scripts/make-digest.mjs --theme=under10
@@ -19,7 +19,7 @@
  *   --source=manual|weekly|seed
  *   --seed=N             固定随机种子（复现文案/发布时间）
  *   --dryRun             只打印不写库
- *   --db=<path>          默认 C:/sqlite-data/steamlive.sqlite
+ *   --db=<path>          默认读取 STEAMLIVE_DB / .env 或 <项目目录>/data/steamlive.sqlite（跨平台）
  * 输出：一行 JSON（slug / title / publishAt / url / gameCount …）
  */
 import path from 'node:path';
@@ -27,9 +27,9 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import * as news from '../lib/news.mjs';
 import digest from '../lib/digest.mjs';
+import { resolveConfig } from '../lib/config.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_DB = process.env.STEAMLIVE_DB || 'C:/sqlite-data/steamlive.sqlite';
 
 function parseArgs(argv) {
     const out = {};
@@ -47,7 +47,7 @@ function unescapeText(s) {
 }
 
 const args = parseArgs(process.argv.slice(2));
-const dbFile = path.resolve(args.db || DEFAULT_DB);
+const dbFile = resolveConfig(args).DB_FILE;
 
 if (args['list-themes'] || args.help) {
     console.log(JSON.stringify({

@@ -6,7 +6,7 @@
  *   ② HTTP 层（前缀保留、健康探针、页面标题注入、缺数据时 503 而不是假数据）
  *   ③ 服务端模板注入的转义（游戏名带 < > & 时不能漏成 HTML）
  *
- * 用临时目录里的**夹具库**跑，不碰真实 C:\sqlite-data。
+ * 用临时目录里的**夹具库**跑，不碰任何真实数据库文件。
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -114,7 +114,7 @@ const FIXHUB = makeHubFixture(tmp);
 // 夹具 hub 先绑定：rank/home 的 ITAD 史低参照只读显式打开的 hub 句柄，不读本机真库
 store.openHub(FIXHUB);
 
-/** 免费游戏 / 即将上线 夹具：基础夹具 + free_game / upcoming 两张读模型表（data-hub 的 steamlive-free / -upcoming 写） */
+/** 免费游戏 / 即将上线 夹具：基础夹具 + free_game / upcoming 两张读模型表（由上游采集器写入） */
 function makeFreeUpcomingFixture(dir) {
     const file = path.join(dir, 'fx-free.sqlite');
     fs.copyFileSync(FIXTURE, file);
@@ -663,10 +663,17 @@ test('digest CLI: make-digest 写入 / weekly-digest 同周幂等', () => {
     assert.equal(new Set(allSlugs).size, allSlugs.length, '强制定时任务也不能产生重复链接');
 });
 
-function startServer(args) {
+function startServer(args, envExtra = {}) {
     const child = spawn(process.execPath, [path.join(ROOT, 'server.mjs'), ...args], {
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env },
+        env: {
+            ...process.env,
+            STEAMLIVE_NO_DOTENV: '1',
+            STEAMLIVE_API_TOKEN: '',
+            STEAMLIVE_API_SECRET: '',
+            STEAMLIVE_RATE_LIMIT_RPM: '0',
+            ...envExtra,
+        },
     });
     const ready = new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('server start timeout')), 15000);
@@ -970,6 +977,196 @@ test('HTTP: 资讯板块 —— 列表/详情/定时帖 404/页面注入/首页�
         const h = await (await fetch(base + '/health')).json();
         assert.equal(h.counts.posts, 1);
         assert.equal(h.counts.postsScheduled, 1);
+    } finally {
+        await killAndWait(child);
+    }
+});
+
+// ---------------------------------------------------------------------------
+// 跨平台配置、API 鉴权（Token / HMAC 短期票据）、限流与输入/路径加固测试
+// ---------------------------------------------------------------------------
+test('配置模块: 跨平台默认路径、优先级与 .env 解析', async () => {
+    const { resolveConfig, loadDotEnv, ROOT_DIR } = await import(pathToFileURL(path.join(ROOT, 'lib/config.mjs')).href);
+    const env = { STEAMLIVE_NO_DOTENV: '1' };
+    const cfg = resolveConfig({}, env);
+    assert.ok(path.isAbsolute(cfg.DB_FILE), 'DB_FILE 必须是绝对路径');
+    assert.equal(cfg.DB_FILE, path.join(ROOT_DIR, 'data', 'steamlive.sqlite'));
+    assert.equal(cfg.HUB_FILE, path.join(ROOT_DIR, 'data', 'hub.sqlite'));
+    assert.ok(!/^[A-Za-z]:/.test(cfg.DB_FILE) || process.platform === 'win32', '默认路径不依赖写死盘符');
+
+    const custom = resolveConfig({ db: './custom-x.sqlite' }, { ...env, STEAMLIVE_DB: './env-y.sqlite' });
+    assert.equal(custom.DB_FILE, path.resolve(ROOT_DIR, 'custom-x.sqlite'), 'CLI 参数优先于环境变量');
+
+    const envFile = path.join(tmp, 'test-dotenv.env');
+    fs.writeFileSync(envFile, '# comment\nexport SL_TEST_A="hello world"\nSL_TEST_B=abc # trailing comment\n', 'utf8');
+    const parsedEnv = { SL_TEST_A: 'keep-existing' };
+    const loaded = loadDotEnv(envFile, parsedEnv);
+    assert.ok(loaded.includes('SL_TEST_B'));
+    assert.equal(parsedEnv.SL_TEST_A, 'keep-existing', '.env 不覆盖已有环境变量');
+    assert.equal(parsedEnv.SL_TEST_B, 'abc');
+});
+
+test('安全原语: HMAC 票据签名/过期/绑定、常量时间比较与代理 IP 解析', async () => {
+    const sec = await import(pathToFileURL(path.join(ROOT, 'lib/security.mjs')).href);
+    const secret = 'dummy-unit-secret-for-test';
+    const now = Date.now();
+    const t = sec.issueTicket({ secret, ttlSec: 60, ip: '1.2.3.4', ua: 'UA-A', now });
+    assert.equal(sec.verifyTicket(t.token, { secret, ip: '1.2.3.4', ua: 'UA-A', now }).ok, true);
+    assert.equal(sec.verifyTicket(t.token, { secret: secret + 'x', ip: '1.2.3.4', ua: 'UA-A', now }).ok, false, '错误密钥必须失败');
+    assert.equal(sec.verifyTicket(t.token, { secret, ip: '1.2.3.4', ua: 'UA-B', now }).ok, false, '换 UA 必须失败');
+    assert.equal(sec.verifyTicket(t.token, { secret, ip: '9.9.9.9', ua: 'UA-A', now }).ok, false, '换 IP 必须失败');
+    assert.equal(sec.verifyTicket(t.token, { secret, ip: '1.2.3.4', ua: 'UA-A', now: t.expiresAt + 1000 }).reason, 'expired');
+    const last = t.token[t.token.length - 1];
+    const tampered = t.token.slice(0, -1) + (last === 'A' ? 'B' : 'A');
+    assert.equal(sec.verifyTicket(tampered, { secret, ip: '1.2.3.4', ua: 'UA-A', now }).ok, false, '篡改签名必须失败');
+
+    assert.equal(sec.safeEqual('abc', 'abc'), true);
+    assert.equal(sec.safeEqual('abc', 'abd'), false);
+    assert.equal(sec.safeEqual('', ''), false);
+
+    const fakeReq = (xff, remote) => ({ headers: { 'x-forwarded-for': xff }, socket: { remoteAddress: remote } });
+    assert.equal(sec.clientIp(fakeReq('6.6.6.6', '::ffff:127.0.0.1'), false), '127.0.0.1', '默认不信任 XFF');
+    assert.equal(sec.clientIp(fakeReq('6.6.6.6, 10.0.0.2', '127.0.0.1'), true), '10.0.0.2', '信任代理时取最右一跳（防左值伪造）');
+
+    const rl = new sec.RateLimiter({ limit: 2, windowMs: 60000 });
+    assert.equal(rl.hit('k', 1000).ok, true);
+    assert.equal(rl.hit('k', 1000).ok, true);
+    assert.equal(rl.hit('k', 1000).ok, false);
+    assert.ok(rl.hit('k', 1000).retryAfterSec > 0);
+    assert.equal(rl.hit('k', 62000).ok, true, '窗口过后自动恢复');
+});
+
+test('HTTP 安全: API Token 鉴权、静态页面不泄露密钥、探针不回显文件路径', async () => {
+    const port = 19131;
+    const token = 'dummy-api-token-for-test';
+    const { child, ready } = startServer(
+        [`--port=${port}`, '--host=127.0.0.1', '--base=/steamlive', `--db=${FIXTURE}`, `--hub=${FIXHUB}`],
+        { STEAMLIVE_API_TOKEN: token },
+    );
+    try {
+        await ready;
+        const base = `http://127.0.0.1:${port}/steamlive`;
+        const noAuth = await fetch(base + '/api/home');
+        assert.equal(noAuth.status, 401);
+        assert.equal(noAuth.headers.get('cache-control'), 'no-store');
+        assert.ok(noAuth.headers.get('www-authenticate'));
+        assert.match(noAuth.headers.get('x-robots-tag') || '', /noindex/);
+        const noAuthBody = await noAuth.json();
+        assert.equal(noAuthBody.error, 'unauthorized');
+        assert.ok(!JSON.stringify(noAuthBody).includes(tmp), '401 不得回显路径');
+
+        const bad = await fetch(base + '/api/home', { headers: { Authorization: 'Bearer wrong' } });
+        assert.equal(bad.status, 401);
+        const okBearer = await fetch(base + '/api/home', { headers: { Authorization: 'Bearer ' + token } });
+        assert.equal(okBearer.status, 200);
+        const okKey = await fetch(base + '/api/meta', { headers: { 'X-API-Key': token } });
+        assert.equal(okKey.status, 200);
+
+        const page = await (await fetch(base + '/')).text();
+        assert.ok(!page.includes(token), 'HTML 页面绝不能嵌入服务端 API Token');
+        assert.ok(!page.includes('sl-auth'), '纯 Token 模式不开启浏览器票据 meta');
+
+        const healthText = await (await fetch(base + '/health')).text();
+        assert.ok(!healthText.includes(tmp), 'health 默认不回显 DB 路径');
+        assert.ok(!('db' in JSON.parse(healthText)));
+    } finally {
+        await killAndWait(child);
+    }
+});
+
+test('HTTP 安全: HMAC 短期票据签发校验、同源限制、绑定防重放与前端票据标记', async () => {
+    const port = 19132;
+    const secret = 'dummy-hmac-secret-for-test';
+    const { child, ready } = startServer(
+        [`--port=${port}`, '--host=127.0.0.1', '--base=/steamlive', `--db=${FIXTURE}`, `--hub=${FIXHUB}`],
+        { STEAMLIVE_API_SECRET: secret, STEAMLIVE_TICKET_RATE_LIMIT_RPM: '30' },
+    );
+    try {
+        await ready;
+        const base = `http://127.0.0.1:${port}/steamlive`;
+        assert.equal((await fetch(base + '/api/home')).status, 401, '无票据直接抓 API 必须 401');
+        assert.equal((await fetch(base + '/api/auth/ticket')).status, 403, '裸 curl（无浏览器来源头）领票必须 403');
+        assert.equal((await fetch(base + '/api/auth/ticket', { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+        assert.equal((await fetch(base + '/api/auth/ticket', { headers: { Origin: 'https://evil.example' } })).status, 403);
+
+        const ua = 'Mozilla/5.0 (SL-Ticket-Test)';
+        const tr = await fetch(base + '/api/auth/ticket', { headers: { 'Sec-Fetch-Site': 'same-origin', 'User-Agent': ua } });
+        assert.equal(tr.status, 200);
+        assert.equal(tr.headers.get('cache-control'), 'no-store', '票据响应必须禁止缓存');
+        const { token, ttlSec } = await tr.json();
+        assert.ok(token && ttlSec >= 30);
+
+        const ok = await fetch(base + '/api/home', { headers: { 'X-API-Ticket': token, 'User-Agent': ua } });
+        assert.equal(ok.status, 200, '合法票据 + 相同 UA/IP 可正常访问');
+        assert.match(ok.headers.get('cache-control') || '', /^private/);
+
+        const otherUa = await fetch(base + '/api/home', { headers: { 'X-API-Ticket': token, 'User-Agent': 'other-bot/1.0' } });
+        assert.equal(otherUa.status, 401, '票据跨 UA 重放必须 401');
+
+        const crossOrigin = await fetch(base + '/api/home', {
+            headers: { 'X-API-Ticket': token, 'User-Agent': ua, Origin: 'https://evil.example' },
+        });
+        assert.equal(crossOrigin.status, 403, '携带跨站 Origin 的请求被拒绝');
+
+        const html = await (await fetch(base + '/deals')).text();
+        assert.ok(html.includes('<meta name="sl-auth" content="ticket">'), '页面注入票据模式标记供前端 apiFetch 使用');
+        assert.ok(!html.includes(secret), '页面绝不包含 HMAC 密钥');
+    } finally {
+        await killAndWait(child);
+    }
+});
+
+test('HTTP 安全: 按 IP 限流返回 429，且未开启 TRUST_PROXY 时伪造 XFF 不能绕过', async () => {
+    const port = 19133;
+    const { child, ready } = startServer(
+        [`--port=${port}`, '--host=127.0.0.1', '--base=/steamlive', `--db=${FIXTURE}`, `--hub=${FIXHUB}`],
+        { STEAMLIVE_RATE_LIMIT_RPM: '4' },
+    );
+    try {
+        await ready;
+        const base = `http://127.0.0.1:${port}/steamlive`;
+        for (let i = 0; i < 4; i++) {
+            const r = await fetch(base + '/api/regions');
+            assert.equal(r.status, 200);
+        }
+        for (let i = 0; i < 3; i++) {
+            const r = await fetch(base + '/api/regions', { headers: { 'X-Forwarded-For': `203.0.113.${10 + i}` } });
+            assert.equal(r.status, 429, '未信任代理时伪造 XFF 不能绕过限流');
+            assert.ok(Number(r.headers.get('retry-after')) > 0);
+            const j = await r.json();
+            assert.equal(j.error, 'rate_limited');
+        }
+        assert.equal((await fetch(base + '/health')).status, 200, '健康探针不受业务 API 限流影响');
+    } finally {
+        await killAndWait(child);
+    }
+});
+
+test('HTTP 安全: 极端分页/非数值参数收敛不触发 500，路径穿越与非法扩展名被拦截', async () => {
+    const port = 19134;
+    const { child, ready } = startServer(
+        [`--port=${port}`, '--host=127.0.0.1', '--base=/steamlive', `--db=${FIXTURE}`, `--hub=${FIXHUB}`],
+    );
+    try {
+        await ready;
+        const base = `http://127.0.0.1:${port}/steamlive`;
+        const d = await fetch(base + '/api/deals?size=999999&page=1e30&maxPrice=abc&minDiscount=xyz');
+        assert.equal(d.status, 200, '超大 page/NaN 参数经数值收敛后不得触发 SQLite 绑定异常');
+        assert.ok((await d.json()).size <= 120);
+
+        assert.equal((await fetch(base + '/api/locked?page=99999999999999999999999')).status, 200);
+        assert.equal((await fetch(base + '/api/rank?limit=999999')).status, 200);
+
+        const traversal = await fetch(base + '/assets/..%2f..%2fserver.mjs');
+        assert.ok([403, 404].includes(traversal.status), '编码斜杠路径穿越必须被拒绝');
+        const body = await traversal.text();
+        assert.ok(!body.includes('createServer'), '不得泄露服务端源码');
+
+        const jsonExt = await fetch(base + '/assets/nonexistent.json');
+        assert.equal(jsonExt.status, 403, '静态目录仅放行白名单静态扩展名');
+        assert.equal((await fetch(base + '/api/not-exist')).status, 404);
+        const bad404 = await (await fetch(base + '/api/not-exist')).json();
+        assert.deepEqual(bad404, { error: 'not_found' }, '404 不回显请求路径');
     } finally {
         await killAndWait(child);
     }

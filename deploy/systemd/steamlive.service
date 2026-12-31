@@ -1,0 +1,28 @@
+[Unit]
+Description=SteamLive Web Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=steamlive
+Group=steamlive
+WorkingDirectory=/opt/steamlive
+EnvironmentFile=-/etc/steamlive/steamlive.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node server.mjs
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+
+# Process hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+# Allow writes only where runtime writes occur (data dir for post table / logs if enabled).
+# Adjust these paths to match STEAMLIVE_DATA_DIR and STEAMLIVE_LOG in steamlive.env.
+ReadWritePaths=/opt/steamlive/data /opt/steamlive/logs
+
+[Install]
+WantedBy=multi-user.target

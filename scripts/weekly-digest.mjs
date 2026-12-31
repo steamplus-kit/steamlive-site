@@ -12,10 +12,10 @@
  * 用法：node scripts/weekly-digest.mjs [--force] [--count=3] [--dryRun] [--db=<path>]
  * 输出：一行 JSON（week / items / skipped 等）；进程退出码 0 = 成功或被幂等跳过。
  */
-import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as news from '../lib/news.mjs';
 import digest from '../lib/digest.mjs';
+import { resolveConfig } from '../lib/config.mjs';
 
 const args = {};
 for (const a of process.argv.slice(2)) {
@@ -24,7 +24,7 @@ for (const a of process.argv.slice(2)) {
     if (i < 0) args[a.slice(2)] = true;
     else args[a.slice(2, i)] = a.slice(i + 1);
 }
-const dbFile = path.resolve(args.db || process.env.STEAMLIVE_DB || 'C:/sqlite-data/steamlive.sqlite');
+const dbFile = resolveConfig(args).DB_FILE;
 const db = new DatabaseSync(dbFile);
 db.exec('PRAGMA busy_timeout = 8000');
 news.ensureNewsSchema(db);

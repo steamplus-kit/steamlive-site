@@ -6,6 +6,57 @@
 'use strict';
 
 const BASE = new URL(document.baseURI).pathname.replace(/\/$/, '');
+// 服务端开启短期票据模式时注入 <meta name="sl-auth" content="ticket">；不嵌入任何长期密钥到页面
+const API_TICKET_MODE = (function () {
+  const m = document.querySelector('meta[name="sl-auth"]');
+  return !!(m && m.content.indexOf('ticket') >= 0);
+})();
+let _ticketToken = null;
+let _ticketExp = 0;
+let _ticketPromise = null;
+
+async function fetchApiTicket(force) {
+  if (!API_TICKET_MODE) return null;
+  const now = Date.now();
+  if (!force && _ticketToken && _ticketExp - now > 30000) return _ticketToken;
+  if (!force && _ticketPromise) return _ticketPromise;
+  _ticketPromise = fetch(BASE + '/api/auth/ticket', {
+    headers: { Accept: 'application/json' },
+    credentials: 'same-origin',
+  }).then(function (r) {
+    if (!r.ok) throw new Error('ticket http ' + r.status);
+    return r.json();
+  }).then(function (d) {
+    if (!d || !d.token) throw new Error('ticket missing');
+    _ticketToken = d.token;
+    _ticketExp = Date.now() + Math.max(30, Number(d.ttlSec) || 600) * 1000;
+    _ticketPromise = null;
+    return _ticketToken;
+  }).catch(function (err) {
+    _ticketToken = null;
+    _ticketPromise = null;
+    throw err;
+  });
+  return _ticketPromise;
+}
+
+// 统一同源 API 请求封装：票据模式下自动附带 X-API-Ticket，401 时强制刷新票据重试一次
+async function apiFetch(url, opts) {
+  opts = opts || {};
+  if (!API_TICKET_MODE) return fetch(url, opts);
+  async function once(forceTicket) {
+    const headers = new Headers(opts.headers || { Accept: 'application/json' });
+    const token = await fetchApiTicket(forceTicket);
+    if (token) headers.set('X-API-Ticket', token);
+    const next = Object.assign({}, opts, { headers: headers, credentials: 'same-origin' });
+    return fetch(url, next);
+  }
+  const res = await once(false);
+  if (res.status !== 401) return res;
+  try { return await once(true); } catch (e) { return res; }
+}
+window.SLApiFetch = apiFetch;
+
 const PAGE = document.body.dataset.page || 'home';
 const REGION_KEY = 'sl.region';
 const THEME_KEY = 'sl.theme';
@@ -351,7 +402,7 @@ function softPrefetch(apiPath) {
   if (prefetched.has(apiPath)) return;
   prefetched.add(apiPath);
   try {
-    fetch(BASE + '/api/' + apiPath, { headers: { Accept: 'application/json' }, priority: 'low' }).catch(() => {});
+    apiFetch(BASE + '/api/' + apiPath, { headers: { Accept: 'application/json' }, priority: 'low' }).catch(() => {});
   } catch (e) { /* ignore */ }
 }
 const prefetched = new Set();
@@ -479,7 +530,7 @@ function fmtSaleTime(ms) {
 const reduceMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 async function api(path, opts) {
-  const res = await fetch(BASE + '/api/' + path, { headers: { Accept: 'application/json' }, ...opts });
+  const res = await apiFetch(BASE + '/api/' + path, { headers: { Accept: 'application/json' }, ...opts });
   const text = await res.text();
   let json = null;
   try { json = text ? JSON.parse(text) : null; } catch (e) { json = null; }
@@ -668,7 +719,7 @@ function renderChrome(regions, regionList) {
     <div class="sysbar" aria-hidden="true">
       <span class="sysbar-tag">SYSTEM // DEAL RADAR</span>
       <span class="sysbar-meta">STEAMLIVE 特惠雷达 · 公开 Steam 价格聚合终端 · 非官方</span>
-      <span class="sysbar-meta right">SCAN 02:30 / 12:30 · CNY 折算</span>
+      <span class="sysbar-meta right">定期同步 · CNY 折算</span>
     </div>
     <div class="topbar-inner">
       <a class="brand" href="${esc(BASE + '/')}">
@@ -701,7 +752,7 @@ function renderChrome(regions, regionList) {
   <footer class="footer">
     <div class="inner">
       <div><strong>SteamLive</strong> · 公开 Steam 促销信息聚合（非官方，不提供任何购买/代购服务）</div>
-      <div>数据来源：Steam 商店公开接口 + 本地 data-hub 库 · 每日 02:30 / 12:30 更新${lastRun ? ' · 上次 ' + esc(ago(lastRun)) : ''}</div>
+      <div>数据来源：Steam 商店公开价格信息 · 定期同步更新${lastRun ? ' · 上次 ' + esc(ago(lastRun)) : ''}</div>
       <div>价格含税费差异与汇率波动，仅供参考 · 请以 <a href="https://store.steampowered.com/" rel="noopener" target="_blank">Steam 商店</a> 页面为准 · <a href="${esc(BASE + '/locked')}">锁区游戏</a> · <a href="${esc(BASE + '/news')}">特惠资讯</a> · <a href="${esc(BASE + '/fx')}">汇率换算</a></div>
     </div>
   </footer>`;
@@ -1049,7 +1100,7 @@ function renderHomeSkeleton(data) {
         <div class="sale-kicker"><span class="live">${ended ? '已结束' : '进行中'}</span> STEAM SALE · ${esc(sale.name || '限时特卖')}</div>
         <h2 class="sale-title">${esc(sale.name || '限时特卖')} <em>${ended ? '已结束' : '进行中'}</em></h2>
         <div class="sale-when">${sale.start ? `<b>${esc(fmtSaleTime(sale.start))}</b> 开始 · ` : ''}<b>${esc(fmtSaleTime(sale.end))}</b> 结束（北京时间）· 共 <b>${esc(num(sale.count))}</b> 款参与</div>
-        <div class="sale-note">${ended ? '本轮特卖已结束，下一轮大促敬请期待' : `距结束还有 <span id="sale-left">—</span>`} · 折扣与价格每天 02:30 / 12:30 同步</div>
+        <div class="sale-note">${ended ? '本轮特卖已结束，下一轮大促敬请期待' : `距结束还有 <span id="sale-left">—</span>`} · 折扣与价格定期同步更新</div>
       </div>
       ${ended ? '' : `
       <div class="cd-blocks" id="sale-cd" aria-label="特卖倒计时">
@@ -1562,7 +1613,7 @@ async function renderLocked(pre) {
   <div class="panel locked-note">
     <strong>口径说明</strong>
     <ul>
-      <li><strong>锁区名单</strong>来自 data-hub 收录的公开锁区名单（国区不可购 / 已停售 / 区域变体 / 其他），共数千款；多为老游戏、停售作品或仅在部分区域发行的版本。</li>
+      <li><strong>锁区名单</strong>来自公开渠道收录的锁区名单（国区不可购 / 已停售 / 区域变体 / 其他），共数千款；多为老游戏、停售作品或仅在部分区域发行的版本。</li>
       <li><strong>外区有价</strong>指本站抓取时国区商店无价格、但 14 个外区中有实际价格行的游戏；外区最低价按<strong>抓取当日汇率</strong>折算人民币，不含税费与支付手续费。</li>
       <li>名单里大量条目当前<strong>没有外区实时价格</strong>（不在本站抓取候选集内），页面如实显示「暂无外区实时价」，不编造价格。</li>
       <li>锁区游戏能否购买取决于账号所在区、支付方式与商店策略；本站只聚合公开信息，<strong>不提供代购或任何绕过区域限制的服务</strong>。</li>
@@ -1932,7 +1983,7 @@ async function renderPost(pre) {
     ${bodyParas.length ? `<section class="post-body">${bodyParas.map((t) => `<p>${esc(t)}</p>`).join('')}</section>` : ''}
     <div class="post-note">
       <b>价格说明：</b>卡片中的价格为国区折后价快照（抓取当日折合人民币），可能随 Steam 调价或汇率波动变化，购买前请以 Steam 商店页面为准。
-      卡片点击后跳转 Steam 商店对应游戏页；促销数据由 SteamLive 每日 02:30 / 12:30 同步。
+      卡片点击后跳转 Steam 商店对应游戏页；促销数据由 SteamLive 定期同步更新。
     </div>
     <div class="post-actions">
       <button class="share-btn" id="pt-share2" type="button">${ICON.share} 复制分享链接</button>
@@ -1969,7 +2020,7 @@ async function renderPost(pre) {
   const pre = prefetchForPage();
   let meta = null;
   try {
-    meta = await fetch(BASE + '/api/meta', { headers: { Accept: 'application/json' } }).then((r) => (r.ok ? r.json() : null));
+    meta = await apiFetch(BASE + '/api/meta', { headers: { Accept: 'application/json' } }).then((r) => (r.ok ? r.json() : null));
   } catch (e) { meta = null; }
   const regions = (meta && meta.regions) || [];
   // 只存纯名称（不带 emoji 国旗 —— Windows 会把 🇨🇳 渲染成字母 CN）；需要旗帜的地方用 regionFlag(cc) 内联 SVG

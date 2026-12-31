@@ -1,26 +1,26 @@
 #!/usr/bin/env node
 /**
- * Export every SteamLive game-detail payload as gzip NDJSON for the HK MySQL dynamic layer.
+ * Export every SteamLive game-detail payload as gzip NDJSON for an external dynamic layer.
  *
- *   node scripts/export-games-jsonl.mjs --out=C:/temp/games.jsonl.gz [--db=...] [--hub=...] [--limit=N]
+ *   node scripts/export-games-jsonl.mjs --out=./dist/games.jsonl.gz [--db=...] [--hub=...] [--limit=N]
  *
- * Each line is the exact JSON object returned by GET /api/game/<appid> (same shape as store.game()).
- * AppID set = game table ∪ price table ∪ hub region_blocked (all appids the site may link to).
+ * Cross-platform: paths use path.resolve; --db/--hub default to STEAMLIVE_DB / STEAMLIVE_HUB_DB
+ * or <project>/data/*.sqlite (loaded via lib/config.mjs, including .env).
  */
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath } from 'node:url';
 import store from '../lib/store.mjs';
+import { resolveConfig } from '../lib/config.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
 const args = Object.fromEntries(process.argv.slice(2).map((a) => {
     const m = a.match(/^--([^=]+)(?:=(.*))?$/);
     return m ? [m[1], m[2] === undefined ? '1' : m[2]] : [a, '1'];
 }));
-const dbFile = args.db || 'C:/sqlite-data/steamlive.sqlite';
-const hubFile = args.hub || 'C:/sqlite-data/hub.sqlite';
+const cfg = resolveConfig(args);
+const dbFile = cfg.DB_FILE;
+const hubFile = cfg.HUB_FILE;
 const out = args.out;
 const limit = args.limit ? Math.max(1, Number(args.limit) || 0) : 0;
 if (!out) {
@@ -104,7 +104,6 @@ try {
 }
 try { store.close(); } catch (e) { /* ignore */ }
 
-const rawPath = out.replace(/\.gz$/, '');
 const gzBytes = fs.statSync(out).size;
 const summary = {
     ok: true,
@@ -113,8 +112,6 @@ const summary = {
     skipped,
     gz_bytes: gzBytes,
     took_ms: Date.now() - t0,
-    out,
+    out: path.resolve(out),
 };
 console.log(JSON.stringify(summary));
-void rawPath;
-void HERE;

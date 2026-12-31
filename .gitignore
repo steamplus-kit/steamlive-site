@@ -8,6 +8,7 @@ node_modules/
 *.jsonl.gz
 .env
 .env.*
+!.env.example
 data/
 .workbuddy/
 .vscode/
