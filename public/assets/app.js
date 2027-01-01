@@ -1098,6 +1098,9 @@ function renderChrome(regions, regionList) {
           <div class="region-menu" id="sl-region-menu" role="listbox" aria-label="价格区域" hidden>${regionItems}
           </div>
         </div>
+        <a class="theme-btn alert-bell" href="https://hub.leansoftx.com/steamlive/price-alert" target="_blank" rel="noopener noreferrer" aria-label="降价提醒订阅" title="降价提醒 · 促销 / 史低推送">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+        </a>
         <button class="theme-btn skin-btn" id="sl-skin" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="主题设置" title="主题设置">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.9-.8 1.9-1.8 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1 .8-1.8 1.8-1.8h2.1A4.2 4.2 0 0 0 21 10.6 8.9 8.9 0 0 0 12 3Z"/><circle cx="7.6" cy="11.4" r="1" fill="currentColor" stroke="none"/><circle cx="10.6" cy="7.6" r="1" fill="currentColor" stroke="none"/><circle cx="14.8" cy="7.6" r="1" fill="currentColor" stroke="none"/><circle cx="17.4" cy="11" r="1" fill="currentColor" stroke="none"/></svg>
         </button>

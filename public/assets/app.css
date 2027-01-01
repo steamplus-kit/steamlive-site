@@ -388,6 +388,7 @@ img { display: block; max-width: 100%; }
   transition: color .16s ease, border-color .16s ease, background-color .16s ease, transform .16s ease;
 }
 .theme-btn:hover { color: var(--accent); border-color: var(--line-strong); }
+a.theme-btn.alert-bell { text-decoration: none; }
 .theme-btn:active { transform: scale(.94); }
 .theme-btn svg { width: 17px; height: 17px; }
 html[data-theme="dark"] .theme-btn .ic-moon,
