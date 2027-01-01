@@ -32,6 +32,61 @@ __HEAD__
     <div class="sk-card"><div class="skeleton sk-thumb"></div><div class="sk-lines"><div class="skeleton sk-line w80"></div><div class="skeleton sk-line w60"></div><div class="skeleton sk-line w40"></div></div></div>
   </div>
 </main>
+<section class="sl-push-entry wrap" aria-label="降价订阅提醒">
+  <style>
+  .sl-push-entry{margin-top:28px;margin-bottom:8px}
+  .sl-push-card{background:var(--panel-solid,var(--panel));border:1px solid var(--line);border-radius:14px;padding:22px 24px;box-shadow:0 6px 24px rgba(0,0,0,.08)}
+  .sl-push-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+  .sl-push-head h2{margin:0;font-size:19px;color:var(--txt)}
+  .sl-push-head p{margin:3px 0 0;font-size:13px;color:var(--txt-mute)}
+  .sl-push-gh{font-size:13px;color:var(--accent);text-decoration:none}
+  .sl-push-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+  .sl-push-col{background:var(--panel-hi,rgba(255,255,255,.03));border:1px solid var(--line);border-radius:11px;padding:14px 16px}
+  .sl-push-col b{display:block;font-size:14.5px;color:var(--txt);margin-bottom:5px}
+  .sl-push-col p{margin:0 0 10px;font-size:12.5px;color:var(--txt-dim);line-height:1.6}
+  .sl-push-btn{display:inline-block;padding:8px 13px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent);font-size:13px;font-weight:600;text-decoration:none}
+  .sl-push-btn.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+  .sl-push-rss{display:flex;flex-wrap:wrap;gap:8px}
+  .sl-push-rss a{font-size:12.5px;padding:5px 10px;border-radius:7px;border:1px solid var(--line);color:var(--accent);text-decoration:none}
+  .sl-push-rss a:hover{border-color:var(--accent)}
+  .sl-push-deep{display:flex;gap:10px;flex-wrap:wrap;margin-top:9px;font-size:12px}
+  .sl-push-deep a{color:var(--accent)}
+  </style>
+  <div class="sl-push-card">
+    <div class="sl-push-head">
+      <div><h2>🔔 降价订阅提醒</h2><p>SteamPlus Price Alert · 直连本机 SteamLive · 支持愿望单 / 价格阈值 / 史低 / 限时免费，防重复防 F2P 刷屏</p></div>
+      <a class="sl-push-gh" href="https://github.com/steamplus-kit/steam-price-alert" target="_blank" rel="noopener">GitHub 开源仓库 ↗</a>
+    </div>
+    <div class="sl-push-grid">
+      <div class="sl-push-col">
+        <b>✈️ Telegram Bot 私聊 / 频道</b>
+        <p>发送 <code>/subscribe 550 10</code> 订阅降价、<code>/wishlist</code> 导入愿望单、<code>/free</code> 与 <code>/low</code> 开关提醒；频道内 <code>/bindchannel</code> 可接精选广播。</p>
+        <a class="sl-push-btn" data-push-bot-btn href="https://github.com/steamplus-kit/steam-price-alert#-telegram-配置与公开订阅频道指南" target="_blank" rel="noopener">Telegram Bot 接入指南</a>
+        <div class="sl-push-deep" data-push-deeplinks hidden>
+          <a data-start="free" href="https://github.com/steamplus-kit/steam-price-alert">一键免费提醒</a>
+          <a data-start="low" href="https://github.com/steamplus-kit/steam-price-alert">一键史低提醒</a>
+          <a data-start="g_550" href="https://github.com/steamplus-kit/steam-price-alert">示例：订阅 L4D2</a>
+        </div>
+      </div>
+      <div class="sl-push-col">
+        <b>📡 RSS 订阅（无需账号）</b>
+        <p>直接用 RSS 阅读器订阅公共榜单，或生成按你规则过滤的个人专属 RSS：</p>
+        <div class="sl-push-rss">
+          <a data-rss-name="deals" href="price-alert/rss/deals.xml">热门折扣</a>
+          <a data-rss-name="free" href="price-alert/rss/free.xml">限时免费</a>
+          <a data-rss-name="low" href="price-alert/rss/low.xml">史低榜</a>
+          <a href="price-alert">订阅详情 ↗</a>
+        </div>
+      </div>
+      <div class="sl-push-col">
+        <b>🎮 Discord Webhook</b>
+        <p>把促销精选、史低或免费提醒以富卡片 Embed 推送到你的 Discord 服务器频道，支持多 Webhook 与限速重试。</p>
+        <a class="sl-push-btn" href="https://github.com/steamplus-kit/steam-price-alert#-discord-webhook-配置" target="_blank" rel="noopener">查看配置方法 ↗</a>
+      </div>
+    </div>
+  </div>
+  <script>(function(){try{var cs=document.currentScript;var root=cs&&cs.parentNode;if(!root)return;var bm=document.querySelector('meta[name="sl-push-bot"]');var rm=document.querySelector('meta[name="sl-push-rss-base"]');var bot=bm?bm.getAttribute('content'):'';var rb=rm?rm.getAttribute('content'):'';var btn=root.querySelector('[data-push-bot-btn]');var dls=root.querySelector('[data-push-deeplinks]');if(bot&&/^[A-Za-z0-9_]{3,32}$/.test(bot)){if(btn){btn.href='https://t.me/'+bot;btn.textContent='在 Telegram 打开 @'+bot;btn.classList.add('on');}if(dls){dls.hidden=false;dls.querySelectorAll('a[data-start]').forEach(function(a){a.href='https://t.me/'+bot+'?start='+encodeURIComponent(a.getAttribute('data-start'));});}}if(rb&&/^https?:\/\/[A-Za-z0-9.\-/:]+$/.test(rb)){var base=rb.replace(/\/+$/,'')+'/';root.querySelectorAll('a[data-rss-name]').forEach(function(a){a.href=base+a.getAttribute('data-rss-name')+'.xml';});}}catch(e){}})();</script>
+</section>
 <div id="sl-footer"></div>
 <script src="assets/app.js?v=11"></script>
 </body>

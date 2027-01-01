@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url';
 import store from './lib/store.mjs';
 import * as news from './lib/news.mjs';
 import { resolveConfig, parseFlags } from './lib/config.mjs';
+import { pushMetaTags, proxyPriceAlertRss } from './lib/price-alert-push.mjs';
 import {
     safeEqual, clientIp, issueTicket, verifyTicket, RateLimiter, isOriginAllowed,
 } from './lib/security.mjs';
@@ -161,11 +162,12 @@ function htmlPage(req, res, name, opts = {}) {
         return;
     }
     const authMeta = CFG.API_SECRET ? '<meta name="sl-auth" content="ticket">' : '';
+    const pushMeta = pushMetaTags({ botUsername: CFG.PUSH_TELEGRAM_BOT, rssBase: CFG.PUSH_RSS_BASE });
     const html = tpl
         .replace(/__BASE__/g, BASE + '/')
         .replace(/__TITLE__/g, escapeHtml(opts.title || 'SteamLive 特惠雷达 · Steam 特惠排行、热卖折扣与地区低价'))
         .replace(/__DESC__/g, escapeHtml(opts.desc || 'Steam 季节特卖活动、折扣排行、热卖打折、14 区低价对照与锁区游戏名单'))
-        .replace(/__HEAD__/g, authMeta + (opts.head || ''));
+        .replace(/__HEAD__/g, authMeta + pushMeta + (opts.head || ''));
     sendBuffer(req, res, opts.status || 200, Buffer.from(html, 'utf8'), 'text/html; charset=utf-8', 0);
 }
 
@@ -277,6 +279,25 @@ function handle(req, res) {
 
     if (req.method !== 'GET' && req.method !== 'HEAD') {
         sendJson(req, res, 405, { error: 'method_not_allowed' }, { Allow: 'GET, HEAD' });
+        return;
+    }
+
+    // ---- 降价订阅入口页与严格白名单 RSS 只读反代（不触碰 SQLite，不代理任何管理 API） ----
+    if (route === '/price-alert' || route === '/price-alert.html') {
+        htmlPage(req, res, 'price-alert.html', {
+            title: '降价订阅提醒 · SteamLive',
+            desc: 'Telegram Bot / RSS / Discord Webhook 订阅 Steam 促销、史低、限时免费与愿望单降价',
+        });
+        log(`200 ${route} ${Date.now() - t0}ms`);
+        return;
+    }
+    if (route.startsWith('/price-alert/')) {
+        proxyPriceAlertRss({ req, res, route, pushPort: CFG.PUSH_PORT, timeoutMs: 5000, logger: log }).catch((e) => {
+            log(`price-alert proxy error: ${e && e.message || e}`);
+            if (!res.writableEnded) {
+                try { sendJson(req, res, 502, { error: 'price_alert_upstream_error', message: '订阅推送服务暂时不可用' }); } catch (e2) { /* ignore */ }
+            }
+        });
         return;
     }
 

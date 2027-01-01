@@ -1172,6 +1172,87 @@ test('HTTP 安全: 极端分页/非数值参数收敛不触发 500，路径穿�
     }
 });
 
+test('HTTP: 降价订阅入口卡片与 price-alert RSS 严格白名单只读反代', async () => {
+    const http = await import('node:http');
+    const { pushMetaTags, matchPriceAlertRssName } = await import(pathToFileURL(path.join(ROOT, 'lib/price-alert-push.mjs')).href);
+
+    // 元数据转义与路径白名单纯函数校验
+    const badMeta = pushMetaTags({ botUsername: '"><script>alert(1)</script>', rssBase: 'https://x.test/a"onload="1' });
+    assert.ok(!badMeta.includes('<script>'), 'bot 用户名不合法时不得注入标签');
+    assert.ok(badMeta.includes('&quot;'), '属性引号必须转义');
+    assert.equal(matchPriceAlertRssName('/price-alert/rss/deals.xml'), 'deals.xml');
+    assert.equal(matchPriceAlertRssName('/price-alert/rss/../api/admin.xml'), null);
+    assert.equal(matchPriceAlertRssName('/price-alert/rss/sub/abc.xml'), null);
+
+    const upstreamPaths = [];
+    const fakeUpstream = http.createServer((req, res) => {
+        upstreamPaths.push(req.url);
+        const body = '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Fake &amp; Deals</title><item><title>L4D2 ¥7</title></item></channel></rss>';
+        res.writeHead(200, { 'Content-Type': 'application/rss+xml; charset=utf-8' });
+        res.end(body);
+    });
+    await new Promise((r) => fakeUpstream.listen(0, '127.0.0.1', r));
+    const pushPort = fakeUpstream.address().port;
+    const sitePort = 19141;
+    const hexToken = 'a'.repeat(48);
+    const { child, ready } = startServer(
+        [`--port=${sitePort}`, '--host=127.0.0.1', '--base=/steamlive', `--db=${FIXTURE}`, `--hub=${FIXHUB}`, `--pushPort=${pushPort}`],
+        { STEAMLIVE_TELEGRAM_BOT: 'SteamPlusDealsBot', STEAMLIVE_PUSH_RSS_BASE: 'https://hub.leansoftx.com/steamlive/price-alert/rss' },
+    );
+    try {
+        await ready;
+        const base = `http://127.0.0.1:${sitePort}/steamlive`;
+
+        const homeHtml = await (await fetch(base + '/')).text();
+        assert.ok(homeHtml.includes('sl-push-entry') && homeHtml.includes('price-alert/rss/deals.xml'), '首页含推送入口卡片');
+        assert.ok(homeHtml.includes('<meta name="sl-push-bot" content="SteamPlusDealsBot">'), '首页注入 Bot 用户名（非 token）');
+        const dealsHtml = await (await fetch(base + '/deals')).text();
+        assert.ok(dealsHtml.includes('sl-push-entry'), '折扣中心页含推送入口卡片');
+
+        const page = await fetch(base + '/price-alert');
+        assert.equal(page.status, 200);
+        assert.ok((await page.text()).includes('降价订阅提醒'));
+
+        const rss = await fetch(base + '/price-alert/rss/deals.xml');
+        assert.equal(rss.status, 200);
+        assert.match(rss.headers.get('content-type'), /application\/rss\+xml; charset=utf-8/);
+        assert.equal(rss.headers.get('access-control-allow-origin'), '*');
+        assert.ok((await rss.text()).includes('<title>L4D2 ¥7</title>'));
+
+        assert.equal((await fetch(base + `/price-alert/rss/sub/${hexToken}.xml`)).status, 200);
+        assert.equal((await fetch(base + '/price-alert/rss/free.xml')).status, 200);
+        assert.equal((await fetch(base + '/price-alert/rss/low.xml')).status, 200);
+
+        const beforeCount = upstreamPaths.length;
+        for (const bad of [
+            '/price-alert/rss/admin.xml',
+            '/price-alert/rss/sub/abc.xml',
+            '/price-alert/rss/sub/gggggggggggggggggggggggggggggggggggggggggggggggg.xml',
+            '/price-alert/api/admin/check',
+            '/price-alert/rss/..%2Fapi%2Fadmin%2Fcheck.xml',
+        ]) {
+            const r = await fetch(base + bad);
+            assert.equal(r.status, 404, `非白名单路径 ${bad} 必须 404`);
+            assert.match(r.headers.get('content-type'), /application\/json/);
+        }
+        assert.equal((await fetch(base + '/price-alert/rss/deals.xml', { method: 'POST' })).status, 405, '非 GET/HEAD 一律 405');
+        assert.equal(upstreamPaths.length, beforeCount, '被拒绝的路径绝不能触达上游服务');
+
+        // 关闭上游后返回 502 友好 JSON（不抛栈、不透传 HTML/XML 假成功）
+        await new Promise((r) => fakeUpstream.close(r));
+        const t0 = Date.now();
+        const down = await fetch(base + '/price-alert/rss/deals.xml');
+        assert.equal(down.status, 502);
+        assert.ok(Date.now() - t0 < 6000, '上游故障应在超时阈值内快速返回 502');
+        const dj = await down.json();
+        assert.ok(dj.error && dj.message, '502 返回友好 JSON 错误对象');
+    } finally {
+        try { fakeUpstream.closeAllConnections && fakeUpstream.closeAllConnections(); } catch (e) { /* ignore */ }
+        try { fakeUpstream.close(); } catch (e) { /* ignore */ }
+        await killAndWait(child);
+    }
+});
+
 test('cleanup', () => {
     try { store.close(); } catch (e) { /* ignore */ }
     try { store.closeHub(); } catch (e) { /* ignore */ }

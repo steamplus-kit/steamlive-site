@@ -66,6 +66,14 @@ node server.mjs
 | `--log` | `STEAMLIVE_LOG` | 空（仅 stdout） | 追加日志文件路径 |
 | `--cacheTtl` | `STEAMLIVE_CACHE_TTL` | `60`（秒） | 内存缓存 TTL |
 | `--noWarm` | `STEAMLIVE_NO_WARM` | 关 | 设为 `1` 关闭启动预热 |
+| `--pushPort` | `STEAMLIVE_PUSH_PORT` | `19012` | 本机 `steam-price-alert` 服务端口（仅用于只读 RSS 白名单反代） |
+| `--pushRssBase` | `STEAMLIVE_PUSH_RSS_BASE` | `https://hub.leansoftx.com/steamlive/price-alert/rss` | 推送入口卡片展示的 RSS 前缀（纯公开 URL，不含 Token） |
+| `--telegramBot` | `STEAMLIVE_TELEGRAM_BOT` | 空 | 可选 Telegram Bot 用户名（不含 `@`）；配置后卡片显示直达 `t.me` 深链按钮 |
+
+### 降价订阅入口（steam-price-alert）
+
+- 首页 `/steamlive/`、折扣中心 `/steamlive/deals` 底部与独立页 `/steamlive/price-alert` 均展示「降价订阅提醒」入口卡片（Telegram Bot / RSS / Discord Webhook）。
+- `GET <BASE>/price-alert/rss/<name>.xml` 是**严格白名单只读反代**：`<name>` 仅允许 `deals`、`free`、`low` 或 `sub/<32~64位hex>`，代理到本机 `http://127.0.0.1:<STEAMLIVE_PUSH_PORT>/rss/...`（5s 超时，上游异常返回 502 友好 JSON，仅透传 RSS XML，CORS 开放 `*`）。绝不代理 `/api/admin` 或任何非白名单路径。
 
 ### API 防护相关环境变量
 

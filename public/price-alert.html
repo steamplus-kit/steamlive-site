@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<base href="__BASE__">
+<title>__TITLE__</title>
+<meta name="description" content="__DESC__">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#0c1019">
+<script>(function(){try{var d=document.documentElement,t=localStorage.getItem('sl.theme')==='light'?'light':'dark',s=localStorage.getItem('sl.skin');if(s&&/^[a-z]+$/.test(s))d.setAttribute('data-skin',s);if(t==='light')d.setAttribute('data-theme','light');}catch(e){}})();</script>
+<link rel="stylesheet" href="assets/app.css?v=11">
+<link rel="stylesheet" href="assets/theme.css?v=11" id="sl-cyber-css" media="not all">
+<link rel="stylesheet" href="assets/skins.css?v=11">
+<link rel="stylesheet" href="assets/theme-picker.css?v=11">
+__HEAD__
+<style>
+.pa-page{max-width:1080px;margin:32px auto 56px;padding:0 16px}
+.pa-back{display:inline-block;margin-bottom:16px;color:var(--accent);text-decoration:none}
+.pa-panel{background:var(--panel-solid);border:1px solid var(--line);border-radius:14px;padding:24px;margin-bottom:16px}
+.pa-panel h2{margin:0 0 10px;font-size:20px;color:var(--txt)}
+.pa-panel p{color:var(--txt-dim);font-size:14px;line-height:1.7}
+.pa-links{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
+.pa-links a{display:inline-block;padding:9px 14px;border-radius:9px;border:1px solid var(--line);color:var(--accent);text-decoration:none;font-size:14px}
+.pa-links a.primary{background:var(--accent);color:var(--accent-ink);border-color:transparent;font-weight:600}
+.pa-code{padding:12px 14px;border-radius:9px;background:var(--bg-1);border:1px solid var(--line);font-family:Consolas,monospace;font-size:12.5px;color:var(--txt-dim);overflow-x:auto;white-space:pre-wrap;word-break:break-all}
+</style>
+</head>
+<body data-page="price-alert">
+<main class="pa-page">
+  <a class="pa-back" href="./">← 返回 SteamLive 首页</a>
+  <section class="pa-panel">
+    <h2>🔔 SteamPlus 降价订阅提醒</h2>
+    <p>基于本机 SteamLive 实时数据，把 Steam 促销、史低、限时免费与愿望单降价推送给你。支持 Telegram Bot、RSS 阅读器与 Discord 频道三种渠道；内置 24 小时同价去重与常驻免费（F2P）防刷屏保护。</p>
+    <div class="pa-links">
+      <a class="primary" href="https://github.com/steamplus-kit/steam-price-alert" target="_blank" rel="noopener">GitHub 开源仓库 ↗</a>
+      <a href="https://github.com/steamplus-kit/steam-price-alert#-telegram-配置与公开订阅频道指南" target="_blank" rel="noopener">Telegram Bot 配置指南</a>
+      <a href="https://github.com/steamplus-kit/steam-price-alert/blob/main/docs/telegram-research.md" target="_blank" rel="noopener">BotFather 创建步骤与 API 调研</a>
+    </div>
+  </section>
+
+  <section class="pa-panel">
+    <h2>📡 公共 RSS 订阅（直接可用）</h2>
+    <p>点击复制链接加入你的 RSS 阅读器（如 Feedly、Inoreader、NetNewsWire、Follow 等），无需任何账号：</p>
+    <div class="pa-links">
+      <a data-rss-name="deals" href="price-alert/rss/deals.xml">🔥 热门折扣榜</a>
+      <a data-rss-name="free" href="price-alert/rss/free.xml">🆓 限时免费 / 喜加一</a>
+      <a data-rss-name="low" href="price-alert/rss/low.xml">🏆 史低促销榜</a>
+    </div>
+    <p style="font-size:12.5px;color:var(--txt-mute)">本机或 RSS 阅读器可直接请求上方相对链接；公网稳定地址前缀为 <code>https://hub.leansoftx.com/steamlive/price-alert/rss/</code>。</p>
+  </section>
+
+  <section class="pa-panel">
+    <h2>🎯 个人专属规则 RSS（无需 Telegram）</h2>
+    <p>你可以按自选 AppID、价格阈值、最低折扣、限时免费或史低生成专属 RSS。为避免匿名滥用，生成接口运行在本机推送服务（<code>127.0.0.1:19012</code>）或通过自建实例开放；命令行示例：</p>
+    <div class="pa-code">curl -X POST http://127.0.0.1:19012/api/subscribe \
+  -H "Content-Type: application/json" \
+  -d '{"appids":[550,2358720],"maxPrice":100,"minDiscount":20,"free":true}'
+
+# 返回 {" token": ..., "rssUrl": "...", "publicRssUrl": ... }，把链接加入 RSS 阅读器即可</div>
+    <p style="font-size:13px">出于安全考虑，公开接口<strong>只生成 RSS 链接</strong>，绝不接收任何 Webhook URL（防 SSRF）。个人 RSS 链接的 token 即凭据，请勿公开分享。</p>
+  </section>
+
+  <section class="pa-panel">
+    <h2>🎮 Discord Webhook 推送</h2>
+    <p>支持把促销精选、史低或限时免费推送到你的 Discord 频道（富卡片 Embed + 封面缩略图）。在部署服务的 <code>.env</code> 配置 <code>DISCORD_WEBHOOK_URL</code>（支持多个逗号分隔）和 <code>DISCORD_MIN_DISCOUNT</code> 后重启即可。详见仓库 README。</p>
+  </section>
+</main>
+</body>
+</html>
