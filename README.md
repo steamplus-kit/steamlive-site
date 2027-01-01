@@ -13,7 +13,8 @@ SteamLive displays data and does not collect it. A separate collector, not inclu
 
 ## Features
 
-- Browse and filter current deals by discount, genre, price and rating, and share the filtered URL.
+- Browse and filter current deals with a discount-strength slider (in 折 units and percentage off), quick discount presets, historical-low toggle, genre, price and rating filters, and share the filtered URL.
+- Filter discounted deals and the region-locked catalog by Steam community tags: include/exclude mode, multi-tag AND (all) or OR (any) matching, preset gameplay tag groups, and bilingual tag search.
 - Rank games by players, discount, rating or historical low.
 - Compare one game's price across every collected region.
 - List games that are not sold in the China region, with prices from elsewhere.
@@ -56,6 +57,8 @@ Settings come from command-line flags, then environment variables, then `.env`, 
 | `STEAMLIVE_BASE` | Change the `/steamlive` URL prefix; use `/` for the domain root |
 | `STEAMLIVE_DB` | Point to the main database |
 | `STEAMLIVE_HUB_DB` | Point to the optional database of region-locked games |
+| `STEAMLIVE_TAGS_DB` | Point to the community-tag sidecar database (defaults to `steamlive-tags.sqlite` next to `STEAMLIVE_DB`); cached tags live in a separate WAL SQLite file so the collector-owned schema is untouched |
+| `STEAMLIVE_NO_TAG_SYNC` | Set to `1` to disable background tag fetching from Steam's public tag APIs (existing cached tags still work) |
 | `STEAMLIVE_API_SECRET` | Protect the API of a public website |
 | `STEAMLIVE_API_TOKEN` | Protect the API for server-to-server use |
 | `STEAMLIVE_RATE_LIMIT_RPM` | Limit API requests per client IP |
@@ -71,9 +74,14 @@ node scripts/make-digest.mjs --list-themes
 node scripts/make-digest.mjs --theme=under10 --dryRun
 node scripts/weekly-digest.mjs --dryRun
 node scripts/export-games-jsonl.mjs --out=./dist/games.jsonl.gz
+node scripts/sync-tags.mjs --scope=deals
 ```
 
-The first three list themes, create one roundup and create the weekly set. The last exports every game as compressed NDJSON.
+The first three list themes, create one roundup and create the weekly set. The fourth exports every game as compressed NDJSON. `sync-tags.mjs` pre-populates or refreshes the Steam community tag cache (`--scope=all` also covers non-discounted games); the server also refreshes tags in the background on startup and on a schedule.
+
+### Filter API parameters
+
+`/api/deals` additionally accepts `minDiscount` and `maxDiscount` (discount percentage range, 0–100), `lowOnly=1` (price at observed low), `tags` (comma-separated Steam tag IDs), `tagMode` (`all` default or `any`), `excludeTags` (comma-separated tag IDs), and `tagGroups` (comma-separated preset group keys from `/api/tags`). `/api/locked` accepts the same `tags`, `tagMode`, `excludeTags` and `tagGroups` parameters. `GET /api/tags` returns the tag dictionary with occurrence counts, preset gameplay groups and cache sync status.
 
 ## Development
 

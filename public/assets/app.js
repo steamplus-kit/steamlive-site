@@ -327,6 +327,9 @@ function dealsInitState() {
   return {
     region: region(),
     minDiscount: Number(q.get('minDiscount') || 0),
+    maxDiscount: q.get('maxDiscount') || '',
+    lowOnly: q.get('lowOnly') === '1',
+    ...tagStateFromQuery(q),
     genre: q.get('genre') || '',
     sort: q.get('sort') || 'hot',
     maxPrice: q.get('maxPrice') || '',
@@ -338,6 +341,9 @@ function dealsInitState() {
 function dealsQs(state) {
   const qs = new URLSearchParams({ region: state.region, sort: state.sort, page: String(state.page), size: '60' });
   if (state.minDiscount) qs.set('minDiscount', String(state.minDiscount));
+  if (state.maxDiscount !== '' && state.maxDiscount !== null && state.maxDiscount !== undefined) qs.set('maxDiscount', String(state.maxDiscount));
+  if (state.lowOnly) qs.set('lowOnly', '1');
+  appendTagQs(qs, state);
   if (state.genre) qs.set('genre', state.genre);
   if (state.maxPrice) qs.set('maxPrice', state.maxPrice);
   if (state.q) qs.set('q', state.q);
@@ -360,6 +366,7 @@ function lockedInitState() {
     view,
     category: q.get('category') || '',
     genre: q.get('genre') || '',
+    ...tagStateFromQuery(q),
     // 「外区有价」默认按折扣最大（免费开玩沉底）；「完整名单」默认按外区最低价
     sort: q.get('sort') || (view === 'priced' ? 'discount' : 'price'),
     q: q.get('q') || '',
@@ -370,10 +377,361 @@ function lockedInitState() {
 function lockedQs(state) {
   const qs = new URLSearchParams({ sort: state.sort, page: String(state.page), size: state.view === 'priced' ? '36' : '48' });
   if (state.view === 'priced') qs.set('priced', '1');
+  appendTagQs(qs, state);
   if (state.category) qs.set('category', state.category);
   if (state.genre) qs.set('genre', state.genre);
   if (state.q) qs.set('q', state.q);
   return qs.toString();
+}
+
+function parseIdListParam(raw, max = 20) {
+  const arr = String(raw || '').split(',').map((s) => s.trim()).filter((s) => /^\d{1,12}$/.test(s));
+  const out = [];
+  for (const s of arr) {
+    const n = Number(s);
+    if (n > 0 && !out.includes(n)) out.push(n);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+function parseGroupParam(raw, max = 8) {
+  const out = [];
+  for (const k of String(raw || '').split(',').map((s) => s.trim()).filter(Boolean)) {
+    if (/^[a-z0-9_-]{1,32}$/i.test(k) && !out.includes(k)) out.push(k);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+function tagStateFromQuery(q) {
+  return {
+    tags: parseIdListParam(q.get('tags')),
+    tagMode: q.get('tagMode') === 'any' ? 'any' : 'all',
+    excludeTags: parseIdListParam(q.get('excludeTags')),
+    tagGroups: parseGroupParam(q.get('tagGroups')),
+  };
+}
+function appendTagQs(qs, state) {
+  if (state.tags && state.tags.length) qs.set('tags', state.tags.join(','));
+  if (state.tagMode === 'any' && ((state.tags && state.tags.length) || (state.tagGroups && state.tagGroups.length))) qs.set('tagMode', 'any');
+  if (state.excludeTags && state.excludeTags.length) qs.set('excludeTags', state.excludeTags.join(','));
+  if (state.tagGroups && state.tagGroups.length) qs.set('tagGroups', state.tagGroups.join(','));
+  return qs;
+}
+
+let _tagCatalogCache = { at: 0, data: null, promise: null };
+function loadTagCatalog(force) {
+  const now = Date.now();
+  if (!force && _tagCatalogCache.data && now - _tagCatalogCache.at < 15000) return Promise.resolve(_tagCatalogCache.data);
+  if (!force && _tagCatalogCache.promise) return _tagCatalogCache.promise;
+  _tagCatalogCache.promise = apiFetch(BASE + '/api/tags', { headers: { Accept: 'application/json' }, cache: 'no-cache' })
+    .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then((d) => { _tagCatalogCache.data = d; _tagCatalogCache.at = Date.now(); _tagCatalogCache.promise = null; return d; })
+    .catch((e) => { _tagCatalogCache.promise = null; throw e; });
+  return _tagCatalogCache.promise;
+}
+
+let _activeTagPanel = null;
+
+function createTagPanel({ mount, state, onApply }) {
+  if (_activeTagPanel) { try { _activeTagPanel.destroy(); } catch (e) { /* ignore */ } }
+  let catalog = null;
+  let loadError = '';
+  let pickMode = 'include';
+  let query = '';
+  let limit = 36;
+  let collapsed = false;
+  let timer = null;
+  let polls = 0;
+  let composing = false;
+
+  mount.innerHTML = `
+  <section class="panel sl-tag-panel" aria-label="标签筛选">
+    <div class="sl-tag-head">
+      <div class="sl-tag-title"><strong>🏷 标签筛选</strong><span class="sl-tag-sub">Steam 社区标签 · 多标签组合与排除</span></div>
+      <div class="sl-tag-head-actions">
+        <span class="sl-tag-sync" data-tg-sync>标签数据加载中…</span>
+        <button type="button" class="sl-mini-btn" data-tg-clear hidden>清空标签</button>
+        <button type="button" class="sl-mini-btn" data-tg-collapse aria-expanded="true">收起</button>
+      </div>
+    </div>
+    <div class="sl-tag-body" data-tg-body>
+      <div class="sl-tag-groups">
+        <span class="sl-tag-row-label">玩法精选</span>
+        <div class="sl-tag-group-chips" data-tg-groups></div>
+      </div>
+      <div class="sl-tag-selected" data-tg-selected hidden></div>
+      <div class="sl-tag-controls">
+        <div class="seg sl-seg-sm" data-tg-mode role="group" aria-label="多标签组合方式">
+          <button type="button" data-mode="all">同时包含</button>
+          <button type="button" data-mode="any">任一匹配</button>
+        </div>
+        <div class="seg sl-seg-sm" data-tg-pick role="group" aria-label="点击标签时加入方式">
+          <button type="button" data-pick="include">点击加入包含</button>
+          <button type="button" data-pick="exclude">点击加入排除</button>
+        </div>
+        <input type="search" class="search-input sl-tag-search" data-tg-search placeholder="搜索标签（中文 / 英文 / ID）…" aria-label="搜索标签">
+      </div>
+      <div class="sl-tag-chips" data-tg-chips role="group" aria-label="可选标签"></div>
+      <div class="sl-tag-foot">
+        <span class="sl-tag-hint">点选上方标签可组合筛选；右键标签或切换「排除」可过滤掉不想要的内容。</span>
+        <button type="button" class="sl-mini-btn" data-tg-more hidden>展开更多标签</button>
+      </div>
+    </div>
+  </section>`;
+
+  const elSync = mount.querySelector('[data-tg-sync]');
+  const elClear = mount.querySelector('[data-tg-clear]');
+  const elGroups = mount.querySelector('[data-tg-groups]');
+  const elSelected = mount.querySelector('[data-tg-selected]');
+  const elChips = mount.querySelector('[data-tg-chips]');
+  const elMore = mount.querySelector('[data-tg-more]');
+  const elMode = mount.querySelector('[data-tg-mode]');
+  const elPick = mount.querySelector('[data-tg-pick]');
+  const elBody = mount.querySelector('[data-tg-body]');
+  const elCollapse = mount.querySelector('[data-tg-collapse]');
+
+  function nameMap() {
+    const m = new Map();
+    if (catalog && Array.isArray(catalog.tags)) for (const t of catalog.tags) m.set(Number(t.id), t);
+    return m;
+  }
+
+  function renderAll() {
+    const nm = nameMap();
+    const nameOf = (id) => (nm.get(Number(id)) ? nm.get(Number(id)).name : ('#' + id));
+    const groupLabel = (k) => {
+      const g = (catalog && catalog.groups || []).find((x) => x.key === k);
+      return g ? g.label : k;
+    };
+
+    // 同步状态徽标
+    if (loadError && !catalog) {
+      elSync.textContent = '标签数据暂不可用（' + loadError + '），仍可先用其它筛选';
+    } else if (catalog && catalog.stats) {
+      const st = catalog.stats;
+      if (st.syncing) {
+        elSync.textContent = '标签后台同步中 ' + num(st.done || 0) + '/' + num(st.total || st.targetDeals || 0) + '（已可用，随同步补全）';
+        elSync.classList.add('syncing');
+      } else {
+        elSync.textContent = '已收录 ' + num(st.knownApps || 0) + ' 款游戏标签' + (st.lastSyncAt ? ' · 最近同步 ' + new Date(st.lastSyncAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '');
+        elSync.classList.remove('syncing');
+      }
+    }
+
+    // 玩法精选组
+    if (catalog) {
+      elGroups.innerHTML = (catalog.groups || []).map((g) => {
+        const on = state.tagGroups.includes(g.key);
+        return `<button type="button" class="sl-group-chip${on ? ' on' : ''}" data-group="${esc(g.key)}" aria-pressed="${on}" title="${esc(g.desc || '')}（组内任一匹配：${esc((g.tagNames || []).join(' / '))}）">${esc(g.label)}</button>`;
+      }).join('');
+    } else {
+      elGroups.innerHTML = '<span class="sl-tag-placeholder">标签列表加载中…</span>';
+    }
+
+    // 已选标签汇总行
+    const hasSel = state.tags.length || state.excludeTags.length || state.tagGroups.length;
+    elClear.hidden = !hasSel;
+    elSelected.hidden = !hasSel;
+    if (hasSel) {
+      const parts = [];
+      if (state.tagGroups.length) {
+        parts.push('<span class="sl-sel-kind">玩法</span>' + state.tagGroups.map((k) => `<button type="button" class="sl-sel-chip grp" data-rm-group="${esc(k)}" title="点击移除">🎯 ${esc(groupLabel(k))} ×</button>`).join(''));
+      }
+      if (state.tags.length) {
+        parts.push(`<span class="sl-sel-kind">包含（${state.tagMode === 'any' ? '任一' : '全部'}）</span>` + state.tags.map((id) => `<button type="button" class="sl-sel-chip inc" data-rm-inc="${id}" title="点击移除">${esc(nameOf(id))} ×</button>`).join(''));
+      }
+      if (state.excludeTags.length) {
+        parts.push('<span class="sl-sel-kind exc">排除</span>' + state.excludeTags.map((id) => `<button type="button" class="sl-sel-chip exc" data-rm-exc="${id}" title="点击移除">⊘ ${esc(nameOf(id))} ×</button>`).join(''));
+      }
+      elSelected.innerHTML = parts.join('<span class="sl-sel-sep">·</span>');
+    } else {
+      elSelected.innerHTML = '';
+    }
+
+    // 模式与点选方式按钮态
+    elMode.querySelectorAll('button[data-mode]').forEach((b) => {
+      const on = b.dataset.mode === state.tagMode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    elPick.querySelectorAll('button[data-pick]').forEach((b) => {
+      const on = b.dataset.pick === pickMode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+
+    // 可选标签 chips（支持中文/英文/ID 子串搜索）
+    if (!catalog) {
+      elChips.innerHTML = '<span class="sl-tag-placeholder">正在获取标签词典…</span>';
+      elMore.hidden = true;
+      return;
+    }
+    const q = query.trim().toLowerCase();
+    const qCompact = q.replace(/[\s-]+/g, '');
+    const pool = (catalog.tags || []).filter((t) => {
+      const id = Number(t.id);
+      if (state.tags.includes(id) || state.excludeTags.includes(id)) return false;
+      if (!q) return true;
+      return String(id) === q || String(t.name || '').toLowerCase().includes(q)
+        || String(t.en || '').toLowerCase().includes(q) || String(t.en || '').toLowerCase().replace(/[\s-]+/g, '').includes(qCompact);
+    });
+    const shown = pool.slice(0, limit);
+    elChips.innerHTML = shown.length
+      ? shown.map((t) => `<button type="button" class="sl-tag-chip" data-chip-id="${Number(t.id)}" title="${esc(t.en || t.name)} · 当前数据集出现 ${num(t.count || 0)} 次（右键可加入排除）"><span>${esc(t.name)}</span>${t.count > 0 ? `<em>${num(t.count)}</em>` : ''}</button>`).join('')
+      : `<span class="sl-tag-placeholder">${q ? '没有匹配「' + esc(query) + '」的标签，可换关键词试试' : '暂无可展示的更多标签'}</span>`;
+    elMore.hidden = pool.length <= limit;
+    if (!elMore.hidden) elMore.textContent = `展开更多（还有 ${num(pool.length - limit)} 个）`;
+  }
+
+  function mutateSelection(mut) {
+    mut();
+    renderAll();
+    onApply();
+  }
+
+  function toggleTag(id, mode) {
+    const tid = Number(id);
+    if (!Number.isInteger(tid) || tid <= 0) return;
+    mutateSelection(() => {
+      if (mode === 'exclude') {
+        if (state.excludeTags.includes(tid)) state.excludeTags = state.excludeTags.filter((x) => x !== tid);
+        else {
+          state.excludeTags = state.excludeTags.concat(tid);
+          state.tags = state.tags.filter((x) => x !== tid);
+        }
+      } else {
+        if (state.tags.includes(tid)) state.tags = state.tags.filter((x) => x !== tid);
+        else {
+          state.tags = state.tags.concat(tid);
+          state.excludeTags = state.excludeTags.filter((x) => x !== tid);
+        }
+      }
+    });
+  }
+
+  function toggleGroup(key) {
+    mutateSelection(() => {
+      if (state.tagGroups.includes(key)) state.tagGroups = state.tagGroups.filter((x) => x !== key);
+      else state.tagGroups = state.tagGroups.concat(key);
+    });
+  }
+
+  mount.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-chip-id]');
+    if (chip) { toggleTag(Number(chip.dataset.chipId), pickMode); return; }
+    const grp = e.target.closest('[data-group]');
+    if (grp) { toggleGroup(grp.dataset.group); return; }
+    const rmInc = e.target.closest('[data-rm-inc]');
+    if (rmInc) { toggleTag(Number(rmInc.dataset.rmInc), 'include'); return; }
+    const rmExc = e.target.closest('[data-rm-exc]');
+    if (rmExc) { toggleTag(Number(rmExc.dataset.rmExc), 'exclude'); return; }
+    const rmGrp = e.target.closest('[data-rm-group]');
+    if (rmGrp) { toggleGroup(rmGrp.dataset.rmGroup); return; }
+    const modeBtn = e.target.closest('[data-mode]');
+    if (modeBtn) {
+      if (state.tagMode !== modeBtn.dataset.mode) {
+        state.tagMode = modeBtn.dataset.mode;
+        renderAll();
+        onApply();
+      }
+      return;
+    }
+    const pickBtn = e.target.closest('[data-pick]');
+    if (pickBtn) { pickMode = pickBtn.dataset.pick; renderAll(); return; }
+    if (e.target.closest('[data-tg-clear]')) {
+      mutateSelection(() => { state.tags = []; state.excludeTags = []; state.tagGroups = []; });
+      return;
+    }
+    if (e.target.closest('[data-tg-more]')) { limit += 120; renderAll(); return; }
+    if (e.target.closest('[data-tg-collapse]')) {
+      collapsed = !collapsed;
+      elBody.hidden = collapsed;
+      elCollapse.textContent = collapsed ? '展开' : '收起';
+      elCollapse.setAttribute('aria-expanded', String(!collapsed));
+    }
+  });
+
+  mount.addEventListener('contextmenu', (e) => {
+    const chip = e.target.closest('[data-chip-id]');
+    if (chip) { e.preventDefault(); toggleTag(Number(chip.dataset.chipId), 'exclude'); }
+  });
+
+  const searchInput = mount.querySelector('[data-tg-search]');
+  searchInput.addEventListener('compositionstart', () => { composing = true; });
+  searchInput.addEventListener('compositionend', () => { composing = false; query = searchInput.value; limit = Math.max(limit, 60); renderAll(); });
+  searchInput.addEventListener('input', () => {
+    if (composing) return;
+    query = searchInput.value;
+    if (query.trim()) limit = Math.max(limit, 60);
+    renderAll();
+  });
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      // 回车把当前搜索词唯一命中的标签直接加入，减少点击
+      e.preventDefault();
+      const first = elChips.querySelector('[data-chip-id]');
+      if (first) toggleTag(Number(first.dataset.chipId), pickMode);
+    }
+  });
+
+  function loadCatalog(force) {
+    loadTagCatalog(force).then((d) => {
+      catalog = d;
+      loadError = '';
+      renderAll();
+      if (d && d.stats && d.stats.syncing && polls < 40) {
+        polls++;
+        timer = setTimeout(() => loadCatalog(true), 10000);
+      }
+    }).catch((err) => {
+      loadError = err && err.message ? err.message : 'unknown';
+      renderAll();
+    });
+  }
+
+  renderAll();
+  loadCatalog(false);
+
+  const apiObj = {
+    toggleTag,
+    toggleCardTag(id, exclude) {
+      toggleTag(id, exclude ? 'exclude' : 'include');
+    },
+    syncFromState() { renderAll(); },
+    resetUi() { query = ''; searchInput.value = ''; limit = 36; renderAll(); },
+    destroy() {
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (_activeTagPanel === apiObj) _activeTagPanel = null;
+    },
+  };
+  _activeTagPanel = apiObj;
+  return apiObj;
+}
+
+function cardTagChipsHtml(item, max = 3) {
+  const list = Array.isArray(item && item.tagItems) ? item.tagItems.slice(0, max) : [];
+  if (!list.length) return '';
+  return `<div class="card-tags">${list.map((t) => `<span class="card-tag" role="button" tabindex="0" data-card-tagid="${Number(t.id)}" title="点击按标签「${esc(t.name)}」筛选（Shift+点击排除）">${esc(t.name)}</span>`).join('')}</div>`;
+}
+
+// 卡片标签点击全局代理（只绑定一次）
+if (!window.__slCardTagBound) {
+  window.__slCardTagBound = true;
+  const activateCardTag = (el, ev) => {
+    if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+    if (!_activeTagPanel) return;
+    const id = Number(el.dataset.cardTagid);
+    _activeTagPanel.toggleCardTag(id, !!(ev && ev.shiftKey));
+  };
+  document.addEventListener('click', (e) => {
+    const el = e.target && e.target.closest ? e.target.closest('[data-card-tagid]') : null;
+    if (el) activateCardTag(el, e);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const el = e.target && e.target.closest ? e.target.closest('[data-card-tagid]') : null;
+    if (el) activateCardTag(el, e);
+  });
 }
 
 function newsInitState() {
@@ -826,6 +1184,7 @@ function card(item, opts = {}) {
     <div class="card-body">
       <div class="card-title">${esc(item.title)}</div>
       <div class="card-meta">${meta.join(' <span class="dot">·</span> ')}</div>
+      ${cardTagChipsHtml(item, 3)}
       <div class="card-price">
         <span class="price-now">${esc(priceNow)}</span>${was}${lowTag}
       </div>
@@ -1330,37 +1689,100 @@ async function renderDeals(pre) {
 
   root.innerHTML = `
   <div class="section" style="margin-top:22px">
-    <div class="section-head"><h2>折扣中心</h2><span class="sub">${esc(regionName(state.region))} 现价 · 默认按口碑热度展示好评佳作，可按折扣/价格/人气排序</span></div>
+    <div class="section-head"><h2>折扣中心</h2><span class="sub">${esc(regionName(state.region))} 现价 · 支持折扣率滑块、史低与 Steam 社区标签组合筛选</span></div>
     <div class="panel toolbar">
-      <input class="search-input" id="f-q" placeholder="游戏名关键字" value="${esc(state.q)}" style="width:200px">
-      <select class="select" id="f-disc">
-        ${[0, 20, 40, 50, 60, 70, 80, 90].map((v) => `<option value="${v}"${v === state.minDiscount ? ' selected' : ''}>${v === 0 ? '全部折扣' : '≥ ' + v + '%'}</option>`).join('')}
-      </select>
-      <select class="select" id="f-genre">
+      <input class="search-input" id="f-q" placeholder="游戏名关键字" value="${esc(state.q)}" style="width:180px" aria-label="游戏名关键字">
+      <select class="select" id="f-genre" aria-label="商店类型">
         <option value="">全部类型</option>
         ${GENRES.map((g) => `<option value="${esc(g)}"${g === state.genre ? ' selected' : ''}>${esc(g)}</option>`).join('')}
       </select>
-      <select class="select" id="f-price">
+      <select class="select" id="f-price" aria-label="价格上限">
         ${[['', '不限价格'], ['25', '≤ ¥25'], ['50', '≤ ¥50'], ['100', '≤ ¥100'], ['200', '≤ ¥200']]
     .map(([v, l]) => `<option value="${v}"${v === state.maxPrice ? ' selected' : ''}>${l}</option>`).join('')}
       </select>
-      <select class="select" id="f-sort">
+      <select class="select" id="f-sort" aria-label="排序方式">
         ${[['discount', '折扣优先'], ['hot', '口碑热度'], ['price', '价格从低到高'], ['players', '在线人数'], ['rating', '好评率'], ['ends', '最快结束']]
     .map(([v, l]) => `<option value="${v}"${v === state.sort ? ' selected' : ''}>${l}</option>`).join('')}
       </select>
-      <button class="select" id="f-go" style="cursor:pointer;border-color:var(--line-strong);color:var(--txt-strong)">筛选</button>
-      <span class="sub" id="f-count" style="margin-left:auto;color:var(--txt-mute);font-size:12.5px"></span>
+      <button class="select" id="f-go" type="button" style="cursor:pointer;border-color:var(--line-strong);color:var(--txt-strong)">筛选</button>
+      <button class="sl-mini-btn" id="f-reset" type="button">重置</button>
+      <span class="sub" id="f-count" style="margin-left:auto;color:var(--txt-mute);font-size:12.5px" aria-live="polite"></span>
     </div>
+    <div class="panel sl-disc-panel" role="group" aria-label="折扣率筛选">
+      <div class="sl-disc-top">
+        <button type="button" class="sl-filter-chip${state.lowOnly ? '' : ' on'}" data-disc-mode="all" aria-pressed="${!state.lowOnly}">全部折扣</button>
+        <button type="button" class="sl-filter-chip${state.lowOnly ? ' on' : ''}" data-disc-mode="low" aria-pressed="${state.lowOnly}" title="现价不高于本站观测史低">史低在售</button>
+        <span class="sl-disc-count" id="f-disc-hint">拖动滑块或点快捷档筛选折扣力度</span>
+      </div>
+      <div class="sl-disc-slider-row">
+        <div class="sl-disc-label">折扣力度 <output id="f-disc-out" for="f-disc-range"></output></div>
+        <input type="range" id="f-disc-range" min="1" max="10" step="0.5" value="${state.minDiscount > 0 ? Math.max(1, Math.min(10, 10 - state.minDiscount / 10)) : 10}" aria-label="折扣力度（折数）" aria-describedby="f-disc-out">
+        <div class="sl-disc-marks" aria-hidden="true"><span>1 折（省90%）</span><span>5 折（省50%）</span><span>不限</span></div>
+        <div class="sl-quick-disc" role="group" aria-label="快捷折扣率">
+          <button type="button" data-z="1">1 折</button>
+          <button type="button" data-z="3">3 折</button>
+          <button type="button" data-z="5">5 折</button>
+          <button type="button" data-z="7">7 折</button>
+          <button type="button" data-z="10">不限</button>
+        </div>
+        <div class="sl-maxdisc">
+          <label for="f-max-disc">最高折扣率</label>
+          <select class="select" id="f-max-disc">
+            ${[['', '不限'], ['30', '≤ 30%'], ['50', '≤ 50%'], ['70', '≤ 70%'], ['80', '≤ 80%'], ['90', '≤ 90%']].map(([v, l]) => `<option value="${v}"${String(state.maxDiscount) === v ? ' selected' : ''}>${l}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+    </div>
+    <div id="f-tag-mount"></div>
     <div id="sl-list">${SK.deals()}</div>
     <div class="pager" id="sl-pager"></div>
   </div>`;
+
+  const rangeEl = $('#f-disc-range');
+  const outEl = $('#f-disc-out');
+  function currentZ() { return Number(rangeEl.value) || 10; }
+  function syncDiscUi() {
+    const z = currentZ();
+    const pctFill = ((z - 1) / 9 * 100).toFixed(1) + '%';
+    rangeEl.style.setProperty('--p', pctFill);
+    let text;
+    if (state.minDiscount <= 0) {
+      text = '<b>不限折扣率</b> <em>显示全部在打折游戏</em>';
+    } else {
+      const zText = Number((10 - state.minDiscount / 10).toFixed(1));
+      text = `<b>≤ ${zText} 折</b> <em>折扣率 ≥ ${Math.round(state.minDiscount)}%</em>`;
+    }
+    outEl.innerHTML = text;
+    rangeEl.setAttribute('aria-valuetext', outEl.textContent);
+    mount.querySelectorAll('.sl-quick-disc [data-z]').forEach((b) => {
+      const bz = Number(b.dataset.z);
+      const on = (state.minDiscount <= 0 && bz === 10) || (state.minDiscount > 0 && Math.abs((10 - state.minDiscount / 10) - bz) < 0.01);
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    mount.querySelectorAll('[data-disc-mode]').forEach((b) => {
+      const on = (b.dataset.discMode === 'low') === !!state.lowOnly;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+  }
+  const mount = root;
+
+  const tagPanel = createTagPanel({
+    mount: $('#f-tag-mount'),
+    state,
+    onApply: () => { state.page = 1; load(); },
+  });
 
   const apply = () => {
     const u = new URL(location.href);
     const p = new URLSearchParams();
     p.set('region', state.region);
     if (state.q) p.set('q', state.q);
-    if (state.minDiscount) p.set('minDiscount', String(state.minDiscount));
+    if (state.minDiscount) p.set('minDiscount', String(Math.round(state.minDiscount * 100) / 100));
+    if (state.maxDiscount !== '' && state.maxDiscount !== null && state.maxDiscount !== undefined) p.set('maxDiscount', String(state.maxDiscount));
+    if (state.lowOnly) p.set('lowOnly', '1');
+    appendTagQs(p, state);
     if (state.genre) p.set('genre', state.genre);
     if (state.maxPrice) p.set('maxPrice', state.maxPrice);
     if (state.sort && state.sort !== 'hot') p.set('sort', state.sort);
@@ -1372,7 +1794,6 @@ async function renderDeals(pre) {
   const load = async (prePromise) => {
     apply();
     const list = $('#sl-list');
-    // 首屏：boot() 已并行预取（prePromise），保留 markup 里画好的骨架；翻页 / 筛选：用骨架替换旧列表
     if (!prePromise) list.innerHTML = SK.deals();
     let data;
     try {
@@ -1382,10 +1803,10 @@ async function renderDeals(pre) {
       return;
     }
     root.removeAttribute('aria-busy');
-    $('#f-count').textContent = `共 ${data.total} 条`;
+    $('#f-count').textContent = `共 ${num(data.total)} 条`;
     list.innerHTML = data.items.length
       ? `<div class="grid cols-4">${data.items.map((x, i) => card(x, { delay: (i % 8) * 35 })).join('')}</div>`
-      : '<div class="empty">没有符合条件的折扣，试试放宽筛选条件。</div>';
+      : '<div class="empty">没有符合条件的折扣游戏，试试放宽折扣率或标签筛选条件。</div>';
     initReveal(list);
     const pages = Math.max(1, Math.ceil(data.total / data.size));
     $('#sl-pager').innerHTML = pages > 1 ? `
@@ -1398,9 +1819,41 @@ async function renderDeals(pre) {
     if (next) next.onclick = () => { state.page++; load(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
   };
 
+  let rangeTimer = null;
+  const applyRangeToState = () => {
+    const z = currentZ();
+    state.minDiscount = z >= 10 ? 0 : Math.round((10 - z) * 10);
+    state.page = 1;
+    syncDiscUi();
+    load();
+  };
+  rangeEl.addEventListener('input', () => {
+    syncDiscUi();
+    if (rangeTimer) clearTimeout(rangeTimer);
+    rangeTimer = setTimeout(applyRangeToState, 200);
+  });
+  rangeEl.addEventListener('change', () => {
+    if (rangeTimer) { clearTimeout(rangeTimer); rangeTimer = null; }
+    applyRangeToState();
+  });
+  mount.querySelectorAll('.sl-quick-disc [data-z]').forEach((b) => {
+    b.addEventListener('click', () => {
+      if (rangeTimer) { clearTimeout(rangeTimer); rangeTimer = null; }
+      rangeEl.value = b.dataset.z;
+      applyRangeToState();
+    });
+  });
+  mount.querySelectorAll('[data-disc-mode]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const wantLow = b.dataset.discMode === 'low';
+      if (state.lowOnly !== wantLow) { state.lowOnly = wantLow; state.page = 1; syncDiscUi(); load(); }
+    });
+  });
+  $('#f-max-disc').onchange = () => { state.maxDiscount = $('#f-max-disc').value; state.page = 1; load(); };
+  $('#f-genre').onchange = () => { state.genre = $('#f-genre').value; state.page = 1; load(); };
+
   $('#f-go').onclick = () => {
     state.q = $('#f-q').value.trim();
-    state.minDiscount = Number($('#f-disc').value) || 0;
     state.genre = $('#f-genre').value;
     state.maxPrice = $('#f-price').value;
     state.sort = $('#f-sort').value;
@@ -1408,6 +1861,19 @@ async function renderDeals(pre) {
     load();
   };
   $('#f-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#f-go').click(); });
+  $('#f-reset').onclick = () => {
+    state.q = ''; state.minDiscount = 0; state.maxDiscount = ''; state.lowOnly = false;
+    state.genre = ''; state.maxPrice = ''; state.sort = 'hot'; state.page = 1;
+    state.tags = []; state.excludeTags = []; state.tagGroups = []; state.tagMode = 'all';
+    $('#f-q').value = ''; $('#f-genre').value = ''; $('#f-price').value = ''; $('#f-sort').value = 'hot';
+    rangeEl.value = '10'; $('#f-max-disc').value = '';
+    syncDiscUi();
+    tagPanel.resetUi();
+    tagPanel.syncFromState();
+    load();
+  };
+
+  syncDiscUi();
   load(pre && pre.deals);
 }
 
@@ -1548,6 +2014,7 @@ function lockedCard(it) {
     <div class="lc-body">
       <div class="lc-title">${esc(it.title)}</div>
       <div class="lc-meta">${meta.join(' <span class="dot">·</span> ') || '国区商店未售'}</div>
+      ${cardTagChipsHtml(it, 3)}
       <div class="lc-price">
         <span class="lp-label">${bestLabel}</span>
         ${best}
@@ -1573,6 +2040,7 @@ function lockedRow(it) {
     <span class="grow">
       <span class="t">${esc(it.title)}</span>
       <span class="s">${sub || 'Steam App ' + it.appid}</span>
+      ${cardTagChipsHtml(it, 3)}
     </span>
     <span class="p">${price}</span>
   </a>`;
@@ -1608,6 +2076,7 @@ async function renderLocked(pre) {
     <button class="select" id="lk-go" style="cursor:pointer;border-color:var(--line-strong);color:var(--txt-strong)">筛选</button>
     <span id="lk-count" style="margin-left:auto;color:var(--txt-mute);font-size:12.5px"></span>
   </div>
+  <div id="lk-tag-mount"></div>
   <div id="lk-list">${SK.locked(state.view)}</div>
   <div class="pager" id="lk-pager"></div>
   <div class="panel locked-note">
@@ -1627,12 +2096,19 @@ async function renderLocked(pre) {
     if (state.view === 'all') p.set('view', 'all');
     if (state.category) p.set('category', state.category);
     if (state.genre) p.set('genre', state.genre);
+    appendTagQs(p, state);
     if (state.sort && state.sort !== defaultSort()) p.set('sort', state.sort);
     if (state.q) p.set('q', state.q);
     if (state.page > 1) p.set('page', String(state.page));
     u.search = p.toString();
     history.replaceState(null, '', u.toString());
   };
+
+  const tagPanel = createTagPanel({
+    mount: $('#lk-tag-mount'),
+    state,
+    onApply: () => { state.page = 1; load(); },
+  });
 
   const fillHeader = (data) => {
     const st = data.stats || {};
@@ -1671,7 +2147,14 @@ async function renderLocked(pre) {
     root.removeAttribute('aria-busy');
     $('#lk-count').textContent = `共 ${num(data.total)} 条`;
     if (!data.items.length) {
-      box.innerHTML = `<div class="empty">没有符合条件的锁区游戏，试试切换「完整锁区名单」或放宽筛选。</div>`;
+      const hasTagFilter = (state.tags && state.tags.length) || (state.excludeTags && state.excludeTags.length) || (state.tagGroups && state.tagGroups.length);
+      box.innerHTML = `<div class="empty">没有符合条件的锁区游戏，试试切换「完整锁区名单」或放宽筛选。${hasTagFilter && state.view === 'priced' ? '<div style="margin-top:12px"><button type="button" class="sl-mini-btn" id="lk-expand-all">在完整锁区名单中查看匹配结果</button></div>' : ''}</div>`;
+      const expandBtn = $('#lk-expand-all');
+      if (expandBtn) expandBtn.onclick = () => {
+        state.view = 'all'; state.page = 1;
+        document.querySelectorAll('#lk-view button').forEach((b) => b.classList.toggle('on', b.dataset.view === 'all'));
+        load();
+      };
       $('#lk-pager').innerHTML = '';
       return;
     }
@@ -1776,6 +2259,7 @@ async function renderGame(pre) {
         ${g.releaseDate ? `<span>${esc(String(g.releaseDate).slice(0, 10))}</span>` : ''}
         ${g.players ? `<span>${esc(num(g.players))} 人在线</span>` : ''}
       </div>
+      ${Array.isArray(g.tagItems) && g.tagItems.length ? `<div class="gd-tag-row"><span class="gd-tag-label">社区标签</span>${g.tagItems.slice(0, 12).map((t) => `<a class="gd-tag-link" href="${esc(BASE + '/deals?tags=' + Number(t.id))}" title="查看「${esc(t.name)}」标签下的折扣游戏">${esc(t.name)}</a>`).join('')}</div>` : ''}
       <div class="price-box">${priceHtml}</div>
     </div>
   </div>

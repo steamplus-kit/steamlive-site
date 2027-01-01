@@ -669,6 +669,7 @@ function startServer(args, envExtra = {}) {
         env: {
             ...process.env,
             STEAMLIVE_NO_DOTENV: '1',
+            STEAMLIVE_NO_TAG_SYNC: '1',
             STEAMLIVE_API_TOKEN: '',
             STEAMLIVE_API_SECRET: '',
             STEAMLIVE_RATE_LIMIT_RPM: '0',
@@ -825,13 +826,13 @@ test('HTTP: 缓存 stale-while-revalidate / Cache-Control 语义 / 模板静态�
         // 模板带静态骨架屏（首帧不等 JS 就有布局），静态资源版本号对齐
         const dealsHtml = await (await fetch(base + '/deals')).text();
         assert.match(dealsHtml, /class="sk-card"/, 'deals 模板应内嵌卡片骨架屏');
-        assert.match(dealsHtml, /assets\/app\.js\?v=11/);
-        assert.match(dealsHtml, /assets\/app\.css\?v=11/);
+        assert.match(dealsHtml, /assets\/app\.js\?v=12/);
+        assert.match(dealsHtml, /assets\/app\.css\?v=12/);
         const homeHtml = await (await fetch(base + '/')).text();
         assert.match(homeHtml, /sk-hero/);
         assert.match(homeHtml, /sk-ranks/, '首页骨架屏应含排行榜三列占位');
         assert.match(homeHtml, /sk-posters/, '首页骨架屏应含海报卡占位');
-        assert.match(homeHtml, /assets\/app\.js\?v=11/, '静态资源版本号应与 app.js 的地区国旗 / 汇率页改动对齐');
+        assert.match(homeHtml, /assets\/app\.js\?v=12/, '静态资源版本号应与 app.js 的地区国旗 / 汇率页改动对齐');
         assert.doesNotMatch(homeHtml, /class="loading">加载中/, '首帧不再显示「加载中…」文案');
 
         // 汇率换算页（/fx）：模板 + 共享库静态资源 + 折算快照接口
@@ -865,13 +866,13 @@ test('HTTP: 缓存 stale-while-revalidate / Cache-Control 语义 / 模板静态�
         assert.match(appJs, /const SKINS = \[/, '站点主题列表（Steam 经典 / 赛博朋克 / 极光夜航）');
         assert.match(appJs, /id="sl-skin"/, '顶栏调色板按钮');
         assert.match(appJs, /sl-cyber-css/, '赛博朋克样式表按需启用');
-        assert.match(homeHtml, /assets\/theme\.css\?v=11" id="sl-cyber-css" media="not all"/, '默认不启用赛博朋克覆盖层');
-        assert.match(homeHtml, /assets\/theme-picker\.css\?v=11/, '主题选择器样式');
+        assert.match(homeHtml, /assets\/theme\.css\?v=12" id="sl-cyber-css" media="not all"/, '默认不启用赛博朋克覆盖层');
+        assert.match(homeHtml, /assets\/theme-picker\.css\?v=12/, '主题选择器样式');
         assert.match(homeHtml, /data-skin/, '首帧脚本提前套用站点主题');
         assert.match(appJs, /BASE \+ '\/fx'/, '入口指向 /fx');
         const regionHtml = await (await fetch(base + '/region')).text();
-        assert.match(regionHtml, /assets\/app\.js\?v=11/);
-        assert.match(regionHtml, /assets\/app\.css\?v=11/);
+        assert.match(regionHtml, /assets\/app\.js\?v=12/);
+        assert.match(regionHtml, /assets\/app\.css\?v=12/);
     } finally {
         await killAndWait(child);
     }

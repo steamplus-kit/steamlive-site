@@ -24,6 +24,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import store from './lib/store.mjs';
+import tags from './lib/tags.mjs';
 import * as news from './lib/news.mjs';
 import { resolveConfig, parseFlags } from './lib/config.mjs';
 import { pushMetaTags, proxyPriceAlertRss } from './lib/price-alert-push.mjs';
@@ -41,6 +42,8 @@ const BASE = CFG.BASE;
 const DB_FILE = CFG.DB_FILE;
 // 只读：锁区名单（region_blocked）与元数据来自可选主库；缺失时锁区页自动降级
 const HUB_FILE = CFG.HUB_FILE;
+const TAGS_DB = CFG.TAGS_DB;
+tags.configure({ file: TAGS_DB });
 const LOG_FILE = CFG.LOG_FILE;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const STARTED_AT = Date.now();
@@ -547,10 +550,19 @@ function api(route, qs, db) {
         const post = cached('post:' + slug, () => news.getPost(db, slug, { now: Date.now() }) || null);
         return post || undefined;
     }
+    if (route === '/api/tags') {
+        return tags.catalog({ mainDbFile: DB_FILE, targetDeals: tagTargetDealsCount(db) });
+    }
     if (route === '/api/deals') {
         const opts = {
             region,
             minDiscount: floatParam(qs.get('minDiscount'), 0, 0, 100),
+            maxDiscount: floatParam(qs.get('maxDiscount'), null, 0, 100),
+            lowOnly: qs.get('lowOnly') === '1' ? '1' : '',
+            tags: (qs.get('tags') || '').slice(0, 240),
+            tagMode: qs.get('tagMode') === 'any' ? 'any' : 'all',
+            excludeTags: (qs.get('excludeTags') || '').slice(0, 240),
+            tagGroups: (qs.get('tagGroups') || '').slice(0, 200),
             q: (qs.get('q') || '').slice(0, 60),
             genre: (qs.get('genre') || '').slice(0, 20),
             maxPrice: floatParam(qs.get('maxPrice'), null, 0, 1e9),
@@ -604,6 +616,10 @@ function api(route, qs, db) {
             q: (qs.get('q') || '').slice(0, 60),
             category: (qs.get('category') || '').slice(0, 24),
             genre: (qs.get('genre') || '').slice(0, 20),
+            tags: (qs.get('tags') || '').slice(0, 240),
+            tagMode: qs.get('tagMode') === 'any' ? 'any' : 'all',
+            excludeTags: (qs.get('excludeTags') || '').slice(0, 240),
+            tagGroups: (qs.get('tagGroups') || '').slice(0, 200),
             sort: (qs.get('sort') || 'price').slice(0, 16),
             priced: qs.get('priced') === '1' ? '1' : '',
             page: numParam(qs.get('page'), 1, 1, 100000),
@@ -687,6 +703,24 @@ function warmList() {
     ];
 }
 
+let tagTargetMemo = { at: 0, n: null };
+function tagTargetDealsCount(db) {
+    const now = Date.now();
+    if (tagTargetMemo.n !== null && now - tagTargetMemo.at < 5 * 60000) return tagTargetMemo.n;
+    try {
+        const n = Number(db.prepare('SELECT COUNT(DISTINCT appid) c FROM price WHERE discount_pct > 0 AND is_free = 0').get().c) || 0;
+        tagTargetMemo = { at: now, n };
+        return n;
+    } catch (e) { return tagTargetMemo.n; }
+}
+
+const tagSynchronizer = tags.createTagSynchronizer({
+    tagsFile: TAGS_DB,
+    logger: (m) => log('[tags] ' + m),
+    concurrency: 3,
+    ttlMs: CFG.TAG_TTL_HOURS * 3600 * 1000,
+});
+
 function startWarm() {
     if (NO_WARM || !fs.existsSync(DB_FILE)) { warmState.done = true; return; }
     const t0 = Date.now();
@@ -745,11 +779,27 @@ server.requestTimeout = 120000;
 server.listen(PORT, HOST, () => {
     log(`SteamLive listening on http://${HOST}:${PORT}${BASE || '/'}  db=${DB_FILE}`);
     startWarm();
+    if (CFG.TAG_SYNC) {
+        tagSynchronizer.start({
+            mainDb: store.open(DB_FILE),
+            intervalMs: CFG.TAG_SYNC_INTERVAL_MIN * 60000,
+            initialDelayMs: 2500,
+            fullLibrary: CFG.TAG_MAX_GAMES > 0,
+            maxGames: CFG.TAG_MAX_GAMES,
+            getExtraAppids: () => {
+                const h = store.openHub(HUB_FILE);
+                if (!h) return [];
+                try { return h.prepare('SELECT appid FROM region_blocked').all().map((r) => Number(r.appid)); } catch (e) { return []; }
+            },
+        });
+        log('tags: background community tag sync enabled');
+    }
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
     process.on(sig, () => {
         log(`received ${sig}, shutting down`);
+        try { tagSynchronizer.stop(); tags.closeTags(); } catch (e) { /* ignore */ }
         server.close(() => process.exit(0));
         setTimeout(() => process.exit(0), 3000);
     });

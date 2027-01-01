@@ -13,7 +13,8 @@ SteamLive 只展示数据，不负责采集。数据库需由另外的采集器�
 
 ## 功能
 
-- 按折扣、类型、价格和好评率筛选当前特惠，筛选结果的网址可直接分享。
+- 按折扣力度滑块（折数与省百分比联动）、快捷折扣档、史低在售、类型、价格和好评率筛选当前特惠，筛选结果的网址可直接分享。
+- 折扣中心与锁区游戏库支持按 Steam 社区标签筛选：多标签「同时包含 / 任一匹配」、排除标签、玩法精选标签组与中英文标签搜索。
 - 按在线人数、折扣、好评率或史低查看排行。
 - 对比同一款游戏在所有已采集地区的价格。
 - 列出国区未售的游戏及其外区价格。
@@ -56,6 +57,8 @@ SteamLive 只展示数据，不负责采集。数据库需由另外的采集器�
 | `STEAMLIVE_BASE` | 修改网址前缀 `/steamlive`；部署在域名根路径时设为 `/` |
 | `STEAMLIVE_DB` | 指定主数据库 |
 | `STEAMLIVE_HUB_DB` | 指定可选的锁区游戏数据库 |
+| `STEAMLIVE_TAGS_DB` | 指定社区标签缓存库（默认在主库同目录下生成独立的 `steamlive-tags.sqlite` WAL 边车库，不改动采集器主库表结构） |
+| `STEAMLIVE_NO_TAG_SYNC` | 设为 `1` 关闭后台从 Steam 公开标签接口抓取标签（已缓存的标签照常使用） |
 | `STEAMLIVE_API_SECRET` | 保护公开网站的 API |
 | `STEAMLIVE_API_TOKEN` | 保护供服务端调用的 API |
 | `STEAMLIVE_RATE_LIMIT_RPM` | 限制每个客户端 IP 的 API 请求频率 |
@@ -71,9 +74,14 @@ node scripts/make-digest.mjs --list-themes
 node scripts/make-digest.mjs --theme=under10 --dryRun
 node scripts/weekly-digest.mjs --dryRun
 node scripts/export-games-jsonl.mjs --out=./dist/games.jsonl.gz
+node scripts/sync-tags.mjs --scope=deals
 ```
 
-前三条命令分别用于列出主题、生成单篇汇总帖和生成每周汇总帖，最后一条将全部游戏导出为压缩的 NDJSON。
+前三条命令分别用于列出主题、生成单篇汇总帖和生成每周汇总帖，第四条将全部游戏导出为压缩的 NDJSON。`sync-tags.mjs` 用于手动预热或刷新 Steam 社区标签缓存（`--scope=all` 同时覆盖非折扣游戏）；服务端默认也会在启动后与定时周期后台增量同步。
+
+### 筛选接口参数
+
+`/api/deals` 支持 `minDiscount` 与 `maxDiscount`（折扣率上下限，0–100）、`lowOnly=1`（现价达到观测史低）、`tags`（逗号分隔的 Steam 标签 ID）、`tagMode`（`all` 默认全部包含，或 `any` 任一匹配）、`excludeTags`（逗号分隔的排除标签 ID）、`tagGroups`（逗号分隔的玩法精选组 key，取自 `/api/tags` 返回的 `groups`）。`/api/locked` 同样支持 `tags`、`tagMode`、`excludeTags`、`tagGroups`。`GET /api/tags` 返回标签词典（含中英文名称与出现次数）、玩法精选组和缓存同步状态。
 
 ## 开发
 
