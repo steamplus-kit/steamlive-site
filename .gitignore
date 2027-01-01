@@ -14,4 +14,6 @@ data/
 .vscode/
 .idea/
 .DS_Store
+._*
 Thumbs.db
+desktop.ini
