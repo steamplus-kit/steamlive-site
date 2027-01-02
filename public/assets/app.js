@@ -1062,11 +1062,89 @@ function initRegionPicker() {
   window.addEventListener('scroll', () => { if (open) place(); }, true);
 }
 
+// 窄屏侧边栏导航（≤1024px）：抽屉独立于 topbar 渲染（避免 backdrop-filter 影响 fixed 定位），桌面端完全隐藏
+function initSideNav() {
+  const drawer = $('#sl-side-drawer');
+  const backdrop = $('#sl-side-backdrop');
+  const openBtn = $('#sl-nav-open');
+  const closeBtn = $('#sl-nav-close');
+  if (!drawer || !openBtn) return;
+  let hideTimer = null;
+
+  function isOpen() { return drawer.classList.contains('open'); }
+
+  function openDrawer() {
+    if (window.innerWidth > 1024 || isOpen()) return;
+    if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+    drawer.classList.add('open');
+    drawer.setAttribute('aria-hidden', 'false');
+    openBtn.setAttribute('aria-expanded', 'true');
+    openBtn.setAttribute('aria-label', '关闭导航菜单');
+    if (backdrop) backdrop.hidden = false;
+    document.body.classList.add('sl-drawer-open');
+    if (closeBtn) { try { closeBtn.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+  }
+
+  function closeDrawer(restoreFocus, instant) {
+    if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+    const wasOpen = isOpen();
+    drawer.classList.remove('open');
+    drawer.setAttribute('aria-hidden', 'true');
+    openBtn.setAttribute('aria-expanded', 'false');
+    openBtn.setAttribute('aria-label', '打开导航菜单');
+    document.body.classList.remove('sl-drawer-open');
+    const finish = () => { if (backdrop && !isOpen()) backdrop.hidden = true; };
+    if (instant || !wasOpen) finish();
+    else hideTimer = setTimeout(finish, 220);
+    if (restoreFocus && wasOpen) { try { openBtn.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+  }
+
+  openBtn.addEventListener('click', () => { if (isOpen()) closeDrawer(true); else openDrawer(); });
+  if (closeBtn) closeBtn.addEventListener('click', () => closeDrawer(true));
+  if (backdrop) backdrop.addEventListener('click', () => closeDrawer(false));
+
+  drawer.addEventListener('click', (e) => {
+    const a = e.target && e.target.closest ? e.target.closest('a.side-link') : null;
+    if (a) closeDrawer(false);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && isOpen()) { e.preventDefault(); closeDrawer(true); }
+  });
+
+  window.addEventListener('resize', () => {
+    if (window.innerWidth > 1024 && isOpen()) closeDrawer(false, true);
+  });
+
+  const sideSearch = $('#sl-side-search');
+  if (sideSearch) {
+    sideSearch.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const q = sideSearch.value.trim();
+      if (q) { closeDrawer(false); location.href = `${BASE}/deals?q=${encodeURIComponent(q)}&region=${encodeURIComponent(region())}`; }
+    });
+  }
+
+  drawer.querySelectorAll('a.side-link').forEach((a) => {
+    const key = a.dataset.navKey;
+    if (!key) return;
+    const warm = () => prefetchNav(key);
+    a.addEventListener('pointerenter', warm, { once: true });
+    a.addEventListener('focus', warm, { once: true });
+    a.addEventListener('touchstart', warm, { once: true, passive: true });
+  });
+}
+
 function renderChrome(regions, regionList) {
   const navHtml = NAV.map((n) => {
     const href = BASE + '/' + n.href;
     const on = PAGE === n.key || (PAGE === 'game' && n.key === 'home') || (PAGE === 'post' && n.key === 'news');
     return `<a href="${esc(href)}" class="${on ? 'on' : ''}">${esc(n.label)}</a>`;
+  }).join('');
+  const sideNavHtml = NAV.map((n) => {
+    const href = BASE + '/' + n.href;
+    const on = PAGE === n.key || (PAGE === 'game' && n.key === 'home') || (PAGE === 'post' && n.key === 'news');
+    return `<a href="${esc(href)}" class="side-link${on ? ' on' : ''}" data-nav-key="${esc(n.key)}">${esc(n.label)}</a>`;
   }).join('');
   const curCc = region();
   const list = regionList || [];
@@ -1085,6 +1163,9 @@ function renderChrome(regions, regionList) {
       <span class="sysbar-meta right">定期同步 · CNY 折算</span>
     </div>
     <div class="topbar-inner">
+      <button type="button" class="nav-burger" id="sl-nav-open" aria-label="打开导航菜单" aria-expanded="false" aria-controls="sl-side-drawer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
       <a class="brand" href="${esc(BASE + '/')}">
         <span class="brand-mark">S</span><span>STEAMLIVE <small>特惠雷达</small></span>
       </a>
@@ -1111,7 +1192,22 @@ function renderChrome(regions, regionList) {
         </button>
       </div>
     </div>
-  </header>`;
+  </header>
+  <div class="side-backdrop" id="sl-side-backdrop" hidden></div>
+  <aside class="side-drawer" id="sl-side-drawer" aria-label="站点侧边栏导航" aria-hidden="true">
+    <div class="side-head">
+      <span class="side-brand"><span class="brand-mark">S</span><span>STEAMLIVE</span></span>
+      <button type="button" class="side-close" id="sl-nav-close" aria-label="关闭导航菜单">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <label class="search-box side-search" title="搜索游戏">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.4-3.4"/></svg>
+      <input class="search-input" id="sl-side-search" type="search" placeholder="搜游戏名…" autocomplete="off" aria-label="搜索游戏">
+    </label>
+    <nav class="side-links" aria-label="主导航">${sideNavHtml}</nav>
+    <div class="side-foot">SteamLive 特惠雷达 · 按当前所选区域显示价格</div>
+  </aside>`;
 
   const lastRun = (window.__SL_META__ && window.__SL_META__.lastRun) || null;
   const footer = `
@@ -1125,6 +1221,7 @@ function renderChrome(regions, regionList) {
 
   const host = $('#sl-header');
   if (host) host.innerHTML = header;
+  initSideNav();
   // 导航悬停 / 聚焦预取目标页首屏 API（配合 60s 浏览器缓存，点进去首屏不再等接口）
   $$('.nav a', host || document).forEach((a, i) => {
     const key = NAV[i] && NAV[i].key;
@@ -1154,8 +1251,12 @@ function renderChrome(regions, regionList) {
     if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-    const s = $('#sl-search');
-    if (!s || s.offsetParent === null) return;
+    const topSearch = $('#sl-search');
+    const sideBox = $('#sl-side-search');
+    const drawer = $('#sl-side-drawer');
+    const s = (topSearch && topSearch.offsetParent !== null) ? topSearch
+      : ((sideBox && drawer && drawer.classList.contains('open')) ? sideBox : null);
+    if (!s) return;
     e.preventDefault();
     s.focus();
     s.select();

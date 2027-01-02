@@ -892,7 +892,7 @@ test('HTTP: 缓存 stale-while-revalidate / Cache-Control 语义 / 模板静态�
         const rndHtml = await rndPage.text();
         assert.match(rndHtml, /data-page="random"/);
         assert.match(rndHtml, /cols-4 rnd-grid/);
-        assert.match(rndHtml, /assets\/app\.js\?v=15/);
+        assert.match(rndHtml, /assets\/app\.js\?v=16/);
         const rnd1 = await (await fetch(base + '/api/random?region=cn&seed=42&size=2')).json();
         assert.equal(rnd1.total, 1, '夹具库 CN 区只有 appid 1 在打折');
         assert.equal(rnd1.items.length, 1);
@@ -915,13 +915,13 @@ test('HTTP: 缓存 stale-while-revalidate / Cache-Control 语义 / 模板静态�
         // 模板带静态骨架屏（首帧不等 JS 就有布局），静态资源版本号对齐
         const dealsHtml = await (await fetch(base + '/deals')).text();
         assert.match(dealsHtml, /class="sk-card"/, 'deals 模板应内嵌卡片骨架屏');
-        assert.match(dealsHtml, /assets\/app\.js\?v=15/);
-        assert.match(dealsHtml, /assets\/app\.css\?v=15/);
+        assert.match(dealsHtml, /assets\/app\.js\?v=16/);
+        assert.match(dealsHtml, /assets\/app\.css\?v=16/);
         const homeHtml = await (await fetch(base + '/')).text();
         assert.match(homeHtml, /sk-hero/);
         assert.match(homeHtml, /sk-ranks/, '首页骨架屏应含排行榜三列占位');
         assert.match(homeHtml, /sk-posters/, '首页骨架屏应含海报卡占位');
-        assert.match(homeHtml, /assets\/app\.js\?v=15/, '静态资源版本号应与 app.js 的地区国旗 / 汇率页改动对齐');
+        assert.match(homeHtml, /assets\/app\.js\?v=16/, '静态资源版本号应与 app.js 的地区国旗 / 汇率页改动对齐');
         assert.doesNotMatch(homeHtml, /class="loading">加载中/, '首帧不再显示「加载中…」文案');
 
         // 汇率换算页（/fx）：模板 + 共享库静态资源 + 折算快照接口
@@ -960,8 +960,8 @@ test('HTTP: 缓存 stale-while-revalidate / Cache-Control 语义 / 模板静态�
         assert.match(homeHtml, /data-skin/, '首帧脚本提前套用站点主题');
         assert.match(appJs, /BASE \+ '\/fx'/, '入口指向 /fx');
         const regionHtml = await (await fetch(base + '/region')).text();
-        assert.match(regionHtml, /assets\/app\.js\?v=15/);
-        assert.match(regionHtml, /assets\/app\.css\?v=15/);
+        assert.match(regionHtml, /assets\/app\.js\?v=16/);
+        assert.match(regionHtml, /assets\/app\.css\?v=16/);
     } finally {
         await killAndWait(child);
     }
