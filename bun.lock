@@ -1,0 +1,32 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "steamlive",
+    },
+    "apps/web": {
+      "name": "@steamlive/web",
+      "version": "1.1.0",
+      "dependencies": {
+        "@steamlive/core": "workspace:*",
+        "@steamlive/fx": "workspace:*",
+      },
+    },
+    "packages/core": {
+      "name": "@steamlive/core",
+      "version": "1.1.0",
+    },
+    "packages/fx": {
+      "name": "@steamlive/fx",
+      "version": "1.1.0",
+    },
+  },
+  "packages": {
+    "@steamlive/core": ["@steamlive/core@workspace:packages/core"],
+
+    "@steamlive/fx": ["@steamlive/fx@workspace:packages/fx"],
+
+    "@steamlive/web": ["@steamlive/web@workspace:apps/web"],
+  }
+}

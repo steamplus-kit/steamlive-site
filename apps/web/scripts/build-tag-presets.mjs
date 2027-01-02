@@ -1,6 +1,6 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /**
- * 生成 lib/tag-presets.mjs：Steam 官方标签 ID 的种子中文/英文名称与玩法精选标签组。
+ * 生成 packages/core/src/tag-presets.mjs：Steam 官方标签 ID 的种子中文/英文名称与玩法精选标签组。
  * 名称来源：IStoreService/GetLocalizedNameForTags（schinese）实时拉取，保证官方译名准确。
  * 标签 ID 对照参考：steamfolio src/steam_tags.rs（仅提取公开官方数字 ID 与英文名对照）。
  */
@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
 // 精选玩法标签组（设计参考 steamfolio categorizer.rs 的主题维度，组内标签为「任一匹配」语义）
 const GROUP_DEFS = [
@@ -115,7 +115,7 @@ for (let i = 0; i < allIds.length; i += 180) {
 const seedTags = allIds.filter((id) => resolved[id]).map((id) => [id, resolved[id].name, resolved[id].en]);
 const groups = GROUP_DEFS.map((g) => ({ key: g.key, label: g.label, desc: g.desc, tagIds: g.tagIds }));
 
-const out = `// 自动生成：node scripts/build-tag-presets.mjs（标签名来自 Steam GetLocalizedNameForTags 官方接口）
+const out = `// 自动生成：bun apps/web/scripts/build-tag-presets.mjs（标签名来自 Steam GetLocalizedNameForTags 官方接口）
 // 精选玩法标签组设计参考 steamfolio categorizer.rs 的主题维度；标签 ID 为 Steam 官方数字 TagID。
 'use strict';
 
@@ -127,5 +127,5 @@ export const GROUP_BY_KEY = new Map(TAG_GROUPS.map((g) => [g.key, g]));
 export const SEED_TAG_MAP = new Map(SEED_TAGS.map(([id, name, en]) => [id, { id, name, en }]));
 `;
 
-fs.writeFileSync(path.join(ROOT, 'lib/tag-presets.mjs'), out);
-console.log(`generated lib/tag-presets.mjs: ${seedTags.length} seed tags, ${groups.length} groups`);
+fs.writeFileSync(path.join(ROOT, 'packages/core/src/tag-presets.mjs'), out);
+console.log(`generated packages/core/src/tag-presets.mjs: ${seedTags.length} seed tags, ${groups.length} groups`);

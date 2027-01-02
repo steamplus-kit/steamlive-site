@@ -22,7 +22,7 @@ The reasons for tickets are in [Browser API access uses short-lived tickets](../
 - Mark API responses private when protection is on, so shared caches do not serve them to others.
 - Keep `/health` outside authentication and rate limits, and keep file paths out of it by default.
 - Clamp numeric input before it reaches SQLite, and bind user input instead of joining it into SQL.
-- Serve only allowed file types from inside `public/`.
+- Serve only allowed file types from inside `apps/web/public/` and the allowlisted shared assets from `packages/fx/src/`.
 
 ## Client IP
 

@@ -9,31 +9,32 @@ param(
     [string]$LogFile = '',
     [int]$Port = 0,
     [string]$Base = '',
-    [string]$NodePath = ''
+    [string]$BunPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $SiteDir = [System.IO.Path]::GetFullPath($SiteDir)
-if (-not (Test-Path -LiteralPath (Join-Path $SiteDir 'server.mjs'))) {
-    throw "server.mjs not found under SiteDir: $SiteDir"
+$ServerEntry = Join-Path $SiteDir 'apps\web\server.mjs'
+if (-not (Test-Path -LiteralPath $ServerEntry)) {
+    throw "apps\web\server.mjs not found under SiteDir: $SiteDir"
 }
-if (-not $NodePath) {
-    $cmd = Get-Command node.exe -ErrorAction SilentlyContinue
-    if (-not $cmd) { throw 'node.exe not found in PATH; pass -NodePath explicitly.' }
-    $NodePath = $cmd.Source
+if (-not $BunPath) {
+    $cmd = Get-Command bun.exe -ErrorAction SilentlyContinue
+    if (-not $cmd) { throw 'bun.exe not found in PATH; pass -BunPath explicitly.' }
+    $BunPath = $cmd.Source
 }
 if (-not $DataDir) { $DataDir = Join-Path $SiteDir 'data' }
 
 # Runtime paths (non-secret) are passed via task environment arguments or machine/task env;
 # secrets such as STEAMLIVE_API_TOKEN / STEAMLIVE_API_SECRET should be placed in <SiteDir>\.env (ACL-restricted).
-$argList = @('server.mjs')
+$argList = @('apps\web\server.mjs')
 if ($Port -gt 0) { $argList += ('--port=' + $Port) }
 if ($Base) { $argList += ('--base=' + $Base) }
 $argList += ('--db=' + (Join-Path $DataDir 'steamlive.sqlite'))
 $argList += ('--hub=' + (Join-Path $DataDir 'hub.sqlite'))
 if ($LogFile) { $argList += ('--log=' + $LogFile) }
 
-$action = New-ScheduledTaskAction -Execute $NodePath -Argument ($argList -join ' ') -WorkingDirectory $SiteDir
+$action = New-ScheduledTaskAction -Execute $BunPath -Argument ($argList -join ' ') -WorkingDirectory $SiteDir
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
     -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew

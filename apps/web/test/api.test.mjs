@@ -1,5 +1,5 @@
 /**
- * SteamLive 回归测试（零依赖，node --test）
+ * SteamLive 回归测试（零外部依赖，bun test）
  * ---------------------------------------------------------------------------
  * 覆盖三件真正会静默坏的事：
  *   ① 读模型查询口径（折扣过滤、区域过滤、null 价格不参与排序）
@@ -8,29 +8,31 @@
  *
  * 用临时目录里的**夹具库**跑，不碰任何真实数据库文件。
  */
-import { test } from 'node:test';
+import { test, afterAll } from 'bun:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'bun:sqlite';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { execFileSync, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import store from '@steamlive/core/store';
+import * as news from '@steamlive/core/news';
+import digest from '@steamlive/core/digest';
+import { resolveConfig, loadDotEnv, ROOT_DIR } from '@steamlive/core/config';
+import * as sec from '@steamlive/core/security';
+import { pushMetaTags, matchPriceAlertRssName } from '@steamlive/core/price-alert-push';
+import { FxCore, TopupQuote } from '@steamlive/fx';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.dirname(HERE);
-// Windows 上 import() 只认 file:// URL —— 直接传 C:\... 会 ERR_UNSUPPORTED_ESM_URL_SCHEME
-const store = (await import(pathToFileURL(path.join(ROOT, 'lib/store.mjs')).href)).default;
-const news = await import(pathToFileURL(path.join(ROOT, 'lib/news.mjs')).href);
-const digest = (await import(pathToFileURL(path.join(ROOT, 'lib/digest.mjs')).href)).default;
-const { execFileSync } = await import('node:child_process');
+const APP_ROOT = path.dirname(HERE);
 
 // ---------------------------------------------------------------------------
 // 夹具库
 // ---------------------------------------------------------------------------
 function makeFixture(dir) {
     const file = path.join(dir, 'fx.sqlite');
-    const db = new DatabaseSync(file);
+    const db = new Database(file);
     db.exec(`
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE region (cc TEXT PRIMARY KEY, name TEXT, currency TEXT, flag TEXT, sort INTEGER);
@@ -89,7 +91,7 @@ CREATE TABLE run (id INTEGER PRIMARY KEY AUTOINCREMENT, started_at INTEGER, fini
 /** 夹具 hub 库：app 元数据 + region_blocked 锁区名单 */
 function makeHubFixture(dir) {
     const file = path.join(dir, 'fx-hub.sqlite');
-    const db = new DatabaseSync(file);
+    const db = new Database(file);
     db.exec(`
 CREATE TABLE app (appid INTEGER PRIMARY KEY, name TEXT, name_cn TEXT, type TEXT, header_image TEXT,
     genres TEXT, rating REAL, review_count INTEGER, release_date TEXT, short_description TEXT,
@@ -118,7 +120,7 @@ store.openHub(FIXHUB);
 function makeFreeUpcomingFixture(dir) {
     const file = path.join(dir, 'fx-free.sqlite');
     fs.copyFileSync(FIXTURE, file);
-    const d = new DatabaseSync(file);
+    const d = new Database(file);
     d.exec(`
 CREATE TABLE free_game (appid INTEGER PRIMARY KEY, sub_id INTEGER, name TEXT, name_cn TEXT, capsule TEXT, header TEXT,
     genres TEXT, review_pct REAL, review_count INTEGER, review_label TEXT, short_desc TEXT, is_free INTEGER, in_guide INTEGER,
@@ -243,7 +245,7 @@ test('home: 促销窗口取截止时间众数，空库不炸', () => {
 test('randomPicks: 只抽当前区打折非免费游戏、同 seed 稳定、翻页不重不漏', () => {
     const randFile = path.join(tmp, 'fx-rand.sqlite');
     fs.copyFileSync(FIXTURE, randFile);
-    const w = new DatabaseSync(randFile);
+    const w = new Database(randFile);
     // 让 appid 2 在 CN 区打折（40%），appid 3 保持原价（discount=0 不应进随机池）
     w.prepare("UPDATE price SET discount_pct=40, price_local=25.2 WHERE appid=2 AND region='cn'").run();
     w.close();
@@ -385,7 +387,7 @@ test('upcomingGames: 只收未发售 + 有封面的，按发售日升序；价�
 test('rank/low: 史低对照 ITAD 国区史低 —— 高于外部史低的不算史低，容差 max(0.5, 1%)', () => {
     const hubFile = path.join(tmp, 'fx-hub-itad.sqlite');
     fs.copyFileSync(FIXHUB, hubFile);
-    const hdb = new DatabaseSync(hubFile);
+    const hdb = new Database(hubFile);
     hdb.exec(`CREATE TABLE historical_low (appid INTEGER, source TEXT, price REAL, currency TEXT, region TEXT,
         date_text TEXT, discount_pct REAL, updated_at INTEGER, region_code TEXT, low_date INTEGER, window TEXT,
         shop_id INTEGER, source_url TEXT)`);
@@ -405,7 +407,7 @@ test('rank/low: 史低对照 ITAD 国区史低 —— 高于外部史低的不�
         assert.equal(disc.items[0].discount, 93, '折扣字段不受影响');
 
         // ITAD 价格常取整：史低 ¥2.6 → 容差 max(0.5, 0.026)=0.5 → 3.0 ≤ 3.1 → 算史低
-        const hdb2 = new DatabaseSync(hubFile);
+        const hdb2 = new Database(hubFile);
         hdb2.prepare("UPDATE historical_low SET price = 2.6 WHERE appid = 1 AND window = 'all' AND currency = 'CNY' AND source = 'itad:all'").run();
         hdb2.close();
         const low2 = store.rank(db(), { region: 'cn', type: 'low' });
@@ -533,10 +535,10 @@ test('ensureIndexes: 幂等建覆盖索引，跨区聚合走索引后口径不�
 
 test('ready(): 缺表的库不能算就绪', () => {
     const empty = path.join(tmp, 'empty.sqlite');
-    const d = new DatabaseSync(empty);
+    const d = new Database(empty);
     d.exec('CREATE TABLE game (appid INTEGER PRIMARY KEY)');
     d.close();
-    const od = new DatabaseSync(empty);
+    const od = new Database(empty);
     assert.equal(store.ready(od), false);
     od.close();
 });
@@ -548,7 +550,7 @@ test('ready(): 缺表的库不能算就绪', () => {
 function makeNewsFixture(dir) {
     const file = path.join(dir, 'fx-news.sqlite');
     fs.copyFileSync(FIXTURE, file);
-    const d = new DatabaseSync(file);
+    const d = new Database(file);
     const insGame = d.prepare(`INSERT INTO game (appid,name,name_cn,header,genres,rating,review_count,review_pct,
         review_label,players,peak,lowest_cny,lowest_region,updated_at,hero) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
     const insPrice = d.prepare(`INSERT INTO price VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
@@ -568,7 +570,7 @@ function makeNewsFixture(dir) {
 const NEWSFX = makeNewsFixture(tmp);
 
 test('news: 帖子存储 —— 定时帖不到点不可见，slug 唯一（每篇链接不同）', () => {
-    const d = new DatabaseSync(NEWSFX);
+    const d = new Database(NEWSFX);
     news.ensureNewsSchema(d);
     news.ensureNewsSchema(d); // 幂等
     assert.deepEqual(news.postStats(d), { published: 0, scheduled: 0 });
@@ -607,7 +609,7 @@ test('news: 帖子存储 —— 定时帖不到点不可见，slug 唯一（每�
 });
 
 test('news: 随机发布时间落在窗口内且避开已有帖子', () => {
-    const d = new DatabaseSync(NEWSFX);
+    const d = new Database(NEWSFX);
     const now = Date.now();
     const rng = news.createRng(12345);
     const t1 = news.pickPublishAt(d, { now, minDelayMin: 30, maxDelayMin: 600, gapMin: 30, rng });
@@ -621,7 +623,7 @@ test('news: 随机发布时间落在窗口内且避开已有帖子', () => {
 });
 
 test('digest: 5 个主题都能选品（≥3 条）+ 卡片链接指向 Steam 商店 + 口径可复核', () => {
-    const d = new DatabaseSync(NEWSFX);
+    const d = new Database(NEWSFX);
     news.ensureNewsSchema(d);
     const ev = digest.eventContext(d);
     assert.ok(ev && ev.short, '应能识别促销语境');
@@ -647,7 +649,7 @@ test('digest: 5 个主题都能选品（≥3 条）+ 卡片链接指向 Steam �
 });
 
 test('digest: 周更 —— 3 篇主题不重复、slug 互不相同、随机发布时间错开且到点前不可见', () => {
-    const d = new DatabaseSync(NEWSFX);
+    const d = new Database(NEWSFX);
     news.ensureNewsSchema(d);
     const before = news.postStats(d).scheduled;
     const now = Date.now();
@@ -683,10 +685,10 @@ test('digest CLI: make-digest 写入 / weekly-digest 同周幂等', () => {
     const dbf = path.join(tmp, 'fx-cli.sqlite');
     fs.copyFileSync(NEWSFX, dbf);
     // 共享 fixture 可能已被前序用例写入帖子，CLI 用例从干净 post 表开始
-    { const c = new DatabaseSync(dbf); c.exec('DELETE FROM post'); c.close(); }
+    { const c = new Database(dbf); c.exec('DELETE FROM post'); c.close(); }
     const env = { ...process.env, NODE_NO_WARNINGS: '1' };
     const run = (script, args) => JSON.parse(execFileSync(process.execPath,
-        [path.join(ROOT, 'scripts', script), ...args], { env, encoding: 'utf8' }));
+        [path.join(APP_ROOT, 'scripts', script), ...args], { env, encoding: 'utf8' }));
 
     // make-digest：立即发布
     const one = run('make-digest.mjs', ['--db=' + dbf, '--theme=under10', '--slug=cli-under-10', '--publish=now', '--seed=5']);
@@ -727,7 +729,7 @@ test('digest CLI: make-digest 写入 / weekly-digest 同周幂等', () => {
 });
 
 function startServer(args, envExtra = {}) {
-    const child = spawn(process.execPath, [path.join(ROOT, 'server.mjs'), ...args], {
+    const child = spawn(process.execPath, [path.join(APP_ROOT, 'server.mjs'), ...args], {
         stdio: ['ignore', 'pipe', 'pipe'],
         env: {
             ...process.env,
@@ -940,6 +942,12 @@ test('HTTP: 缓存 stale-while-revalidate / Cache-Control 语义 / 模板静态�
         assert.equal(fxLib.status, 200);
         assert.match(fxLib.headers.get('content-type') || '', /javascript/);
         assert.match(await fxLib.text(), /FxCore/);
+        const tqLib = await fetch(base + '/assets/topup-quote.lib.js');
+        assert.equal(tqLib.status, 200);
+        assert.match(tqLib.headers.get('content-type') || '', /javascript/);
+        assert.match(await tqLib.text(), /TopupQuote/);
+        assert.equal(typeof FxCore.convert, 'function', '@steamlive/fx 导出 FxCore');
+        assert.equal(typeof TopupQuote.evaluate, 'function', '@steamlive/fx 导出 TopupQuote');
         const fxApi = await (await fetch(base + '/api/fx')).json();
         assert.deepEqual(fxApi.items.map((x) => x.ccy).sort(), ['CNY', 'HKD', 'USD']);
         const usd = fxApi.items.find((x) => x.ccy === 'USD');
@@ -1076,7 +1084,6 @@ test('HTTP: 资讯板块 —— 列表/详情/定时帖 404/页面注入/首页�
 // 跨平台配置、API 鉴权（Token / HMAC 短期票据）、限流与输入/路径加固测试
 // ---------------------------------------------------------------------------
 test('配置模块: 跨平台默认路径、优先级与 .env 解析', async () => {
-    const { resolveConfig, loadDotEnv, ROOT_DIR } = await import(pathToFileURL(path.join(ROOT, 'lib/config.mjs')).href);
     const env = { STEAMLIVE_NO_DOTENV: '1' };
     const cfg = resolveConfig({}, env);
     assert.ok(path.isAbsolute(cfg.DB_FILE), 'DB_FILE 必须是绝对路径');
@@ -1085,7 +1092,7 @@ test('配置模块: 跨平台默认路径、优先级与 .env 解析', async () 
     assert.ok(!/^[A-Za-z]:/.test(cfg.DB_FILE) || process.platform === 'win32', '默认路径不依赖写死盘符');
 
     const custom = resolveConfig({ db: './custom-x.sqlite' }, { ...env, STEAMLIVE_DB: './env-y.sqlite' });
-    assert.equal(custom.DB_FILE, path.resolve(ROOT_DIR, 'custom-x.sqlite'), 'CLI 参数优先于环境变量');
+    assert.equal(custom.DB_FILE, path.resolve('./custom-x.sqlite'), 'CLI 参数优先于环境变量');
 
     const envFile = path.join(tmp, 'test-dotenv.env');
     fs.writeFileSync(envFile, '# comment\nexport SL_TEST_A="hello world"\nSL_TEST_B=abc # trailing comment\n', 'utf8');
@@ -1097,7 +1104,6 @@ test('配置模块: 跨平台默认路径、优先级与 .env 解析', async () 
 });
 
 test('安全原语: HMAC 票据签名/过期/绑定、常量时间比较与代理 IP 解析', async () => {
-    const sec = await import(pathToFileURL(path.join(ROOT, 'lib/security.mjs')).href);
     const secret = 'dummy-unit-secret-for-test';
     const now = Date.now();
     const t = sec.issueTicket({ secret, ttlSec: 60, ip: '1.2.3.4', ua: 'UA-A', now });
@@ -1264,7 +1270,6 @@ test('HTTP 安全: 极端分页/非数值参数收敛不触发 500，路径穿�
 
 test('HTTP: 降价订阅入口卡片与 price-alert RSS 严格白名单只读反代', async () => {
     const http = await import('node:http');
-    const { pushMetaTags, matchPriceAlertRssName } = await import(pathToFileURL(path.join(ROOT, 'lib/price-alert-push.mjs')).href);
 
     // 元数据转义与路径白名单纯函数校验
     const badMeta = pushMetaTags({ botUsername: '"><script>alert(1)</script>', rssBase: 'https://x.test/a"onload="1' });
@@ -1366,9 +1371,8 @@ test('HTTP: 降价订阅入口卡片与 price-alert RSS 严格白名单只读反
     }
 });
 
-test('cleanup', () => {
+afterAll(() => {
     try { store.close(); } catch (e) { /* ignore */ }
     try { store.closeHub(); } catch (e) { /* ignore */ }
     fs.rmSync(tmp, { recursive: true, force: true });
-    assert.ok(true);
 });

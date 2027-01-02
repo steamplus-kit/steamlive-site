@@ -1,13 +1,13 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 'use strict';
 /**
  * SteamLive · 公开促销聚合站（跨平台：Windows / Linux / macOS）
  * ===========================================================================
- * 零依赖 Node HTTP 服务：静态页面 + JSON API，路径前缀默认 /steamlive（--base 可调）。
+ * 零外部依赖 Bun HTTP 服务：静态页面 + JSON API，路径前缀默认 /steamlive（--base 可调）。
  *
  * 用法（推荐用环境变量或项目根目录 .env 配置，避免密钥暴露在进程命令行中）：
- *   node server.mjs [--port=19001] [--host=127.0.0.1] [--base=/steamlive]
- *                   [--db=<读模型库路径>] [--hub=<主库路径>]
+ *   bun apps/web/server.mjs [--port=19001] [--host=127.0.0.1] [--base=/steamlive]
+ *                           [--db=<读模型库路径>] [--hub=<主库路径>]
  *
  * 默认数据库路径：<项目目录>/data/steamlive.sqlite 与 <项目目录>/data/hub.sqlite
  * API 防护：支持 STEAMLIVE_API_TOKEN（Bearer/X-API-Key）与 STEAMLIVE_API_SECRET
@@ -23,14 +23,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import store from './lib/store.mjs';
-import tags from './lib/tags.mjs';
-import * as news from './lib/news.mjs';
-import { resolveConfig, parseFlags } from './lib/config.mjs';
-import { pushMetaTags, proxyPriceAlertRss, proxyPriceAlertSubscribe } from './lib/price-alert-push.mjs';
+import store from '@steamlive/core/store';
+import tags from '@steamlive/core/tags';
+import * as news from '@steamlive/core/news';
+import { resolveConfig, parseFlags } from '@steamlive/core/config';
+import { pushMetaTags, proxyPriceAlertRss, proxyPriceAlertSubscribe } from '@steamlive/core/price-alert-push';
 import {
     safeEqual, clientIp, issueTicket, verifyTicket, RateLimiter, isOriginAllowed,
-} from './lib/security.mjs';
+} from '@steamlive/core/security';
+import { FX_ASSET_FILES } from '@steamlive/fx';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const flags = parseFlags();
@@ -675,9 +676,10 @@ const STATIC_EXT_ALLOW = new Set(['.css', '.js', '.svg', '.png', '.jpg', '.jpeg'
 
 function serveStatic(req, res, route, t0) {
     const rel = route.replace(/^\/+/, '');
-    const file = path.resolve(PUBLIC_DIR, rel);
+    const sharedAsset = FX_ASSET_FILES.get(rel);
+    const file = sharedAsset || path.resolve(PUBLIC_DIR, rel);
     const ext = path.extname(file).toLowerCase();
-    if (!isPathInside(PUBLIC_DIR, file) || !STATIC_EXT_ALLOW.has(ext) || rel.includes('\0')) {
+    if ((!sharedAsset && !isPathInside(PUBLIC_DIR, file)) || !STATIC_EXT_ALLOW.has(ext) || rel.includes('\0')) {
         sendBuffer(req, res, 403, Buffer.from('forbidden', 'utf8'), 'text/plain; charset=utf-8', 0);
         return;
     }

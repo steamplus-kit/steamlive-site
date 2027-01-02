@@ -1,0 +1,20 @@
+{
+  "name": "@steamlive/web",
+  "version": "1.1.0",
+  "private": true,
+  "description": "SteamLive web server, browser pages and content scripts",
+  "type": "module",
+  "main": "server.mjs",
+  "dependencies": {
+    "@steamlive/core": "workspace:*",
+    "@steamlive/fx": "workspace:*"
+  },
+  "scripts": {
+    "start": "bun server.mjs --port=19001 --base=/steamlive",
+    "test": "bun test",
+    "digest": "bun scripts/make-digest.mjs",
+    "weekly-digest": "bun scripts/weekly-digest.mjs",
+    "export-games": "bun scripts/export-games-jsonl.mjs",
+    "sync-tags": "bun scripts/sync-tags.mjs"
+  }
+}

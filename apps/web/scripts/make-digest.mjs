@@ -1,13 +1,13 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 'use strict';
 /**
  * SteamLive · 打折游戏汇总帖生成 CLI
  *
  * 用法：
- *   node scripts/make-digest.mjs --theme=under10
- *   node scripts/make-digest.mjs --theme=top_rated --limit=20 --publish=random
- *   node scripts/make-digest.mjs --theme=deepest --publish="2026-12-21T20:30:00+08:00" --dryRun
- *   node scripts/make-digest.mjs --list-themes
+ *   bun apps/web/scripts/make-digest.mjs --theme=under10
+ *   bun apps/web/scripts/make-digest.mjs --theme=top_rated --limit=20 --publish=random
+ *   bun apps/web/scripts/make-digest.mjs --theme=deepest --publish="2026-12-21T20:30:00+08:00" --dryRun
+ *   bun apps/web/scripts/make-digest.mjs --list-themes
  *
  * 参数：
  *   --theme=<key>        见 --list-themes（under10 / top_rated / deepest / indie / hot）
@@ -22,14 +22,10 @@
  *   --db=<path>          默认读取 STEAMLIVE_DB / .env 或 <项目目录>/data/steamlive.sqlite（跨平台）
  * 输出：一行 JSON（slug / title / publishAt / url / gameCount …）
  */
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
-import * as news from '../lib/news.mjs';
-import digest from '../lib/digest.mjs';
-import { resolveConfig } from '../lib/config.mjs';
-
-const HERE = path.dirname(fileURLToPath(import.meta.url));
+import { Database } from 'bun:sqlite';
+import * as news from '@steamlive/core/news';
+import digest from '@steamlive/core/digest';
+import { resolveConfig } from '@steamlive/core/config';
 
 function parseArgs(argv) {
     const out = {};
@@ -67,7 +63,7 @@ if (!digest.THEMES[args.theme]) {
 
 const now = Date.now();
 const rng = args.seed != null ? news.createRng(Number(args.seed)) : Math.random;
-const db = new DatabaseSync(dbFile);
+const db = new Database(dbFile);
 db.exec('PRAGMA busy_timeout = 8000');
 news.ensureNewsSchema(db);
 
@@ -149,4 +145,3 @@ try {
 } finally {
     db.close();
 }
-void HERE;

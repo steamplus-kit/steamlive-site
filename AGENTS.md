@@ -1,10 +1,10 @@
 # SteamLive
 
-SteamLive is a Node.js website that displays Steam deals from a SQLite read model. Read [ARCHITECTURE.md](ARCHITECTURE.md) before coding, then the relevant subjects.
+SteamLive is a Bun monorepo website that displays Steam deals from a SQLite read model. Read [ARCHITECTURE.md](ARCHITECTURE.md) before coding, then the relevant subjects.
 
 ## Principles
 
-- Keep the project free of npm dependencies and build steps.
+- Keep the project free of third-party npm dependencies and build steps.
 - Show missing data as missing. Never invent a price, rating or date.
 - Treat the database tables as a contract with an external collector, and never change their meaning only on this side.
 - Keep site text in Simplified Chinese.

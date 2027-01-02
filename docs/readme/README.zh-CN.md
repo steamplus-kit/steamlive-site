@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  可自行部署的 Steam 特惠、地区价格与锁区游戏网站，基于 Node.js 和 SQLite，没有 npm 依赖。在线站点：<a href="https://steamvault.cn/">steamvault.cn</a>。
+  可自行部署的 Steam 特惠、地区价格与锁区游戏网站，采用 Bun 工作区 monorepo 与 SQLite，无第三方 npm 依赖。在线站点：<a href="https://steamvault.cn/">steamvault.cn</a>。
 </p>
 
 SteamLive 只展示数据，不负责采集。数据库需由另外的采集器写入，本仓库不含采集器；所需的表见[读模型](../architecture/read-model.md)（英文）。
@@ -27,13 +27,14 @@ SteamLive 只展示数据，不负责采集。数据库需由另外的采集器�
 
 ## 本地运行
 
-需要 Node.js 22.5 或更高版本，无需安装依赖，也无需构建。
+需要 Bun 1.2 或更高版本，无需下载第三方依赖，也无需构建。
 
-1. 获取代码并创建配置文件：
+1. 获取代码、链接本地工作区并创建配置文件：
 
    ```sh
    git clone https://github.com/steamplus-kit/steamlive-site.git
    cd steamlive-site
+   bun install
    cp .env.example .env
    ```
 
@@ -41,7 +42,7 @@ SteamLive 只展示数据，不负责采集。数据库需由另外的采集器�
 3. 在仓库根目录启动服务：
 
    ```sh
-   node server.mjs
+   bun run start
    ```
 
 4. 打开 <http://127.0.0.1:19001/steamlive/>。
@@ -71,11 +72,11 @@ SteamLive 只展示数据，不负责采集。数据库需由另外的采集器�
 在仓库根目录运行。加上 `--dryRun` 只预览帖子，不会发布。
 
 ```sh
-node scripts/make-digest.mjs --list-themes
-node scripts/make-digest.mjs --theme=under10 --dryRun
-node scripts/weekly-digest.mjs --dryRun
-node scripts/export-games-jsonl.mjs --out=./dist/games.jsonl.gz
-node scripts/sync-tags.mjs --scope=deals
+bun apps/web/scripts/make-digest.mjs --list-themes
+bun apps/web/scripts/make-digest.mjs --theme=under10 --dryRun
+bun apps/web/scripts/weekly-digest.mjs --dryRun
+bun apps/web/scripts/export-games-jsonl.mjs --out=./dist/games.jsonl.gz
+bun apps/web/scripts/sync-tags.mjs --scope=deals
 ```
 
 前三条命令分别用于列出主题、生成单篇汇总帖和生成每周汇总帖，第四条将全部游戏导出为压缩的 NDJSON。`sync-tags.mjs` 用于手动预热或刷新 Steam 社区标签缓存（`--scope=all` 同时覆盖非折扣游戏）；服务端默认也会在启动后与定时周期后台增量同步。
@@ -91,7 +92,7 @@ node scripts/sync-tags.mjs --scope=deals
 在仓库根目录运行测试。测试使用临时数据库，不会接触真实数据。
 
 ```sh
-npm test
+bun test
 ```
 
 修改代码前请阅读 [ARCHITECTURE.md](../../ARCHITECTURE.md)，协作规则见 [AGENTS.md](../../AGENTS.md)。问题和建议请提交到 [GitHub Issues](https://github.com/steamplus-kit/steamlive-site/issues)。

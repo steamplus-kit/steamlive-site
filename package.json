@@ -4,12 +4,19 @@
   "private": true,
   "description": "SteamLive —— 公开 Steam 促销信息聚合站（特惠排行 / 热卖打折 / 地区低价）",
   "type": "module",
-  "main": "server.mjs",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "engines": {
-    "node": ">=22.5"
+    "bun": ">=1.2"
   },
   "scripts": {
-    "start": "node server.mjs --port=19001 --base=/steamlive",
-    "test": "node --test test/*.test.mjs"
+    "start": "bun apps/web/server.mjs --port=19001 --base=/steamlive",
+    "test": "bun test",
+    "digest": "bun apps/web/scripts/make-digest.mjs",
+    "weekly-digest": "bun apps/web/scripts/weekly-digest.mjs",
+    "export-games": "bun apps/web/scripts/export-games-jsonl.mjs",
+    "sync-tags": "bun apps/web/scripts/sync-tags.mjs"
   }
 }

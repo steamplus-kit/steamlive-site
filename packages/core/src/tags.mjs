@@ -18,7 +18,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'bun:sqlite';
+import { ROOT_DIR } from './config.mjs';
 import { SEED_TAGS, TAG_GROUPS, GROUP_BY_KEY, SEED_TAG_MAP } from './tag-presets.mjs';
 
 const API_ROOT = 'https://api.steampowered.com';
@@ -39,7 +40,7 @@ export function resolveTagsFile(mainDbFile) {
     if (_configuredFile) return _configuredFile;
     const envFile = String(process.env.STEAMLIVE_TAGS_DB || '').trim();
     if (envFile) return path.resolve(envFile);
-    const base = mainDbFile || process.env.STEAMLIVE_DB || path.join(process.cwd(), 'data', 'steamlive.sqlite');
+    const base = mainDbFile || process.env.STEAMLIVE_DB || path.join(ROOT_DIR, 'data', 'steamlive.sqlite');
     return path.join(path.dirname(path.resolve(base)), 'steamlive-tags.sqlite');
 }
 
@@ -85,7 +86,7 @@ export function openTags(file, { create = true } = {}) {
     }
     if (!create && !fs.existsSync(f)) return null;
     if (create) fs.mkdirSync(path.dirname(f), { recursive: true });
-    const db = new DatabaseSync(f);
+    const db = new Database(f, { create });
     db.exec('PRAGMA busy_timeout = 5000');
     if (create) {
         db.exec('PRAGMA journal_mode = WAL');

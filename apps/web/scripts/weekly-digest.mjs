@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 'use strict';
 /**
  * SteamLive · 每周折扣汇总帖自动生成任务（计划任务 steamlive-weekly-digest 调用）
@@ -9,13 +9,13 @@
  *   3. 随机定时发布：3 篇的 publish_at 随机落在未来 0.5h ~ 6 天内且彼此错开，到点自动出现在网站；
  *   4. 每篇 slug 唯一（uniqueSlug），链接 /steamlive/news/<slug> 可直接分享。
  *
- * 用法：node scripts/weekly-digest.mjs [--force] [--count=3] [--dryRun] [--db=<path>]
+ * 用法：bun apps/web/scripts/weekly-digest.mjs [--force] [--count=3] [--dryRun] [--db=<path>]
  * 输出：一行 JSON（week / items / skipped 等）；进程退出码 0 = 成功或被幂等跳过。
  */
-import { DatabaseSync } from 'node:sqlite';
-import * as news from '../lib/news.mjs';
-import digest from '../lib/digest.mjs';
-import { resolveConfig } from '../lib/config.mjs';
+import { Database } from 'bun:sqlite';
+import * as news from '@steamlive/core/news';
+import digest from '@steamlive/core/digest';
+import { resolveConfig } from '@steamlive/core/config';
 
 const args = {};
 for (const a of process.argv.slice(2)) {
@@ -25,7 +25,7 @@ for (const a of process.argv.slice(2)) {
     else args[a.slice(2, i)] = a.slice(i + 1);
 }
 const dbFile = resolveConfig(args).DB_FILE;
-const db = new DatabaseSync(dbFile);
+const db = new Database(dbFile);
 db.exec('PRAGMA busy_timeout = 8000');
 news.ensureNewsSchema(db);
 

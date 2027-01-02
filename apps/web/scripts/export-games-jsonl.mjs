@@ -1,18 +1,18 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /**
  * Export every SteamLive game-detail payload as gzip NDJSON for an external dynamic layer.
  *
- *   node scripts/export-games-jsonl.mjs --out=./dist/games.jsonl.gz [--db=...] [--hub=...] [--limit=N]
+ *   bun apps/web/scripts/export-games-jsonl.mjs --out=./dist/games.jsonl.gz [--db=...] [--hub=...] [--limit=N]
  *
  * Cross-platform: paths use path.resolve; --db/--hub default to STEAMLIVE_DB / STEAMLIVE_HUB_DB
- * or <project>/data/*.sqlite (loaded via lib/config.mjs, including .env).
+ * or <project>/data/*.sqlite (loaded via @steamlive/core/config, including .env).
  */
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import store from '../lib/store.mjs';
-import { resolveConfig } from '../lib/config.mjs';
+import { Database } from 'bun:sqlite';
+import store from '@steamlive/core/store';
+import { resolveConfig } from '@steamlive/core/config';
 
 const args = Object.fromEntries(process.argv.slice(2).map((a) => {
     const m = a.match(/^--([^=]+)(?:=(.*))?$/);
@@ -24,13 +24,13 @@ const hubFile = cfg.HUB_FILE;
 const out = args.out;
 const limit = args.limit ? Math.max(1, Number(args.limit) || 0) : 0;
 if (!out) {
-    console.error('usage: node export-games-jsonl.mjs --out=<file.jsonl.gz> [--db=...] [--hub=...] [--limit=N]');
+    console.error('usage: bun apps/web/scripts/export-games-jsonl.mjs --out=<file.jsonl.gz> [--db=...] [--hub=...] [--limit=N]');
     process.exit(2);
 }
 
 const ids = new Set();
 try {
-    const raw = new DatabaseSync(dbFile, { readOnly: true });
+    const raw = new Database(dbFile, { readonly: true });
     for (const r of raw.prepare('SELECT appid FROM game').iterate()) ids.add(Number(r.appid));
     for (const r of raw.prepare('SELECT DISTINCT appid FROM price').iterate()) ids.add(Number(r.appid));
     raw.close();
@@ -40,7 +40,7 @@ try {
 }
 try {
     if (fs.existsSync(hubFile)) {
-        const hub = new DatabaseSync(hubFile, { readOnly: true });
+        const hub = new Database(hubFile, { readonly: true });
         try {
             for (const r of hub.prepare('SELECT appid FROM region_blocked').iterate()) ids.add(Number(r.appid));
         } catch (e) { /* region_blocked missing -> ignore */ }
