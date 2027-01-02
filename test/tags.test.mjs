@@ -228,7 +228,7 @@ test('HTTP API：/api/tags 目录、/api/deals 标签与折扣率筛选、静态
         assert.match(page, /assets\/app\.css\?v=13/);
         const js = await (await fetch(base + '/assets/app.js')).text();
         assert.ok(js.includes('sl-disc-panel') && js.includes('sl-tag-panel') && js.includes('f-disc-range'));
-        assert.ok(js.includes('alert-bell') && js.includes('https://hub.leansoftx.com/steamlive/price-alert'), '顶栏包含降价提醒铃铛链接');
+        assert.ok(js.includes('alert-bell') && js.includes('steamvault.cn/price-alert'), '顶栏包含降价提醒铃铛链接');
     } finally {
         child.kill('SIGTERM');
         await new Promise((resolve) => { child.on('exit', resolve); setTimeout(resolve, 2500); });

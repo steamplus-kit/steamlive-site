@@ -27,7 +27,7 @@ import store from './lib/store.mjs';
 import tags from './lib/tags.mjs';
 import * as news from './lib/news.mjs';
 import { resolveConfig, parseFlags } from './lib/config.mjs';
-import { pushMetaTags, proxyPriceAlertRss } from './lib/price-alert-push.mjs';
+import { pushMetaTags, proxyPriceAlertRss, proxyPriceAlertSubscribe } from './lib/price-alert-push.mjs';
 import {
     safeEqual, clientIp, issueTicket, verifyTicket, RateLimiter, isOriginAllowed,
 } from './lib/security.mjs';
@@ -280,7 +280,8 @@ function handle(req, res) {
         : pathname;
     const route = sub === '' ? '/' : sub;
 
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
+    const isSubscribeEndpoint = route === '/price-alert/subscribe';
+    if (!isSubscribeEndpoint && req.method !== 'GET' && req.method !== 'HEAD') {
         sendJson(req, res, 405, { error: 'method_not_allowed' }, { Allow: 'GET, HEAD' });
         return;
     }
@@ -292,6 +293,12 @@ function handle(req, res) {
             desc: 'Telegram Bot / RSS / Discord Webhook 订阅 Steam 促销、史低、限时免费与愿望单降价',
         });
         log(`200 ${route} ${Date.now() - t0}ms`);
+        return;
+    }
+    if (route === '/price-alert/subscribe') {
+        proxyPriceAlertSubscribe({ req, res, pushPort: CFG.PUSH_PORT, timeoutMs: 12000, logger: log }).catch(() => {
+            if (!res.writableEnded) sendJson(req, res, 502, { error: 'subscribe_unavailable', message: '订阅服务暂时不可用' });
+        });
         return;
     }
     if (route.startsWith('/price-alert/')) {

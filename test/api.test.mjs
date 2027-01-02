@@ -1186,8 +1186,20 @@ test('HTTP: 降价订阅入口卡片与 price-alert RSS 严格白名单只读反
     assert.equal(matchPriceAlertRssName('/price-alert/rss/sub/abc.xml'), null);
 
     const upstreamPaths = [];
+    const subscribeBodies = [];
     const fakeUpstream = http.createServer((req, res) => {
         upstreamPaths.push(req.url);
+        if (req.url === '/api/subscribe' && req.method === 'POST') {
+            let raw = '';
+            req.on('data', (c) => { raw += c; });
+            req.on('end', () => {
+                subscribeBodies.push(JSON.parse(raw || '{}'));
+                const j = JSON.stringify({ token: 'a'.repeat(48), rssUrl: 'http://local/rss/a.xml', matchesNow: [{ appid: 550, title: 'L4D2' }] });
+                res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(j);
+            });
+            return;
+        }
         const body = '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Fake &amp; Deals</title><item><title>L4D2 ¥7</title></item></channel></rss>';
         res.writeHead(200, { 'Content-Type': 'application/rss+xml; charset=utf-8' });
         res.end(body);
@@ -1198,14 +1210,15 @@ test('HTTP: 降价订阅入口卡片与 price-alert RSS 严格白名单只读反
     const hexToken = 'a'.repeat(48);
     const { child, ready } = startServer(
         [`--port=${sitePort}`, '--host=127.0.0.1', '--base=/steamlive', `--db=${FIXTURE}`, `--hub=${FIXHUB}`, `--pushPort=${pushPort}`],
-        { STEAMLIVE_TELEGRAM_BOT: 'SteamPlusDealsBot', STEAMLIVE_PUSH_RSS_BASE: 'https://hub.leansoftx.com/steamlive/price-alert/rss' },
+        { STEAMLIVE_TELEGRAM_BOT: 'SteamPlusDealsBot', STEAMLIVE_PUSH_RSS_BASE: 'https://rss.example.com/custom' },
     );
     try {
         await ready;
         const base = `http://127.0.0.1:${sitePort}/steamlive`;
 
         const homeHtml = await (await fetch(base + '/')).text();
-        assert.ok(homeHtml.includes('sl-push-entry') && homeHtml.includes('price-alert/rss/deals.xml'), '首页含推送入口卡片');
+        assert.ok(homeHtml.includes('sl-push-entry') && homeHtml.includes('sl-dyn/rss.php/deals.xml'), '首页含推送入口卡片');
+        assert.ok(!homeHtml.includes('hub.leansoftx.com/steamlive/price-alert'), '推送入口不再暴露 hub.leansoftx.com');
         assert.ok(homeHtml.includes('<meta name="sl-push-bot" content="SteamPlusDealsBot">'), '首页注入 Bot 用户名（非 token）');
         const dealsHtml = await (await fetch(base + '/deals')).text();
         assert.ok(dealsHtml.includes('sl-push-entry'), '折扣中心页含推送入口卡片');
@@ -1238,6 +1251,16 @@ test('HTTP: 降价订阅入口卡片与 price-alert RSS 严格白名单只读反
         }
         assert.equal((await fetch(base + '/price-alert/rss/deals.xml', { method: 'POST' })).status, 405, '非 GET/HEAD 一律 405');
         assert.equal(upstreamPaths.length, beforeCount, '被拒绝的路径绝不能触达上游服务');
+
+        // POST 订阅代理：仅转发白名单字段到 /api/subscribe，绝不转发 webhookUrl 或管理接口
+        const subRes = await fetch(base + '/price-alert/subscribe', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ appids: [550], maxPrice: 50, webhookUrl: 'https://evil.example/hook' }),
+        });
+        assert.equal(subRes.status, 201);
+        assert.equal(subscribeBodies.length, 1);
+        assert.deepEqual(subscribeBodies[0], { appids: [550], maxPrice: 50 }, '订阅代理剥离 webhookUrl 等非白名单字段');
+        assert.equal((await fetch(base + '/price-alert/api/admin/check', { method: 'POST' })).status, 405, '管理端点不允许 POST 触达');
 
         // 关闭上游后返回 502 友好 JSON（不抛栈、不透传 HTML/XML 假成功）
         await new Promise((r) => fakeUpstream.close(r));

@@ -1098,7 +1098,7 @@ function renderChrome(regions, regionList) {
           <div class="region-menu" id="sl-region-menu" role="listbox" aria-label="价格区域" hidden>${regionItems}
           </div>
         </div>
-        <a class="theme-btn alert-bell" href="https://hub.leansoftx.com/steamlive/price-alert" target="_blank" rel="noopener noreferrer" aria-label="降价提醒订阅" title="降价提醒 · 促销 / 史低推送">
+        <a class="theme-btn alert-bell" href="https://steamvault.cn/price-alert/" target="_blank" rel="noopener noreferrer" aria-label="降价提醒订阅" title="降价提醒 · 促销 / 史低推送">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
         </a>
         <button class="theme-btn skin-btn" id="sl-skin" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="主题设置" title="主题设置">
