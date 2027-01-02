@@ -162,14 +162,32 @@ test('折扣率筛选：minDiscount / maxDiscount 区间与 lowOnly 史低筛选
     assert.deepEqual(rLow.items.map((x) => x.appid), [102, 101], '现价等于观测史低的 101 与 102 命中');
 });
 
-test('随机推荐（随机类型）：按所选社区标签 AND 抽取，空/非法标签不冒充全站', () => {
-    const d = store.open(FIX_DB);
+test('随机推荐（按类型）：默认任一类型 OR、可切全部满足 AND，空/非法标签不冒充全站', () => {
+    let d = store.open(FIX_DB);
     const one = store.randomPicks(d, { region: 'cn', mode: 'type', seed: 11, size: 24, tags: '1695' });
     assert.deepEqual(one.items.map((x) => x.appid).sort(), [101, 102]);
     assert.equal(one.total, 2);
     assert.ok(one.items[0].tagItems.length >= 1, '随机卡片带社区标签 chip');
+    const anyDefault = store.randomPicks(d, { region: 'cn', mode: 'type', seed: 11, size: 24, tags: '1695,1662' });
+    assert.deepEqual(anyDefault.items.map((x) => x.appid).sort(), [101, 102, 104], '喜好类型默认命中任一（any）即可');
     const both = store.randomPicks(d, { region: 'cn', mode: 'type', seed: 11, size: 24, tags: '1695,1662', tagMode: 'all' });
-    assert.deepEqual(both.items.map((x) => x.appid), [101], '多选类型必须同时具备');
+    assert.deepEqual(both.items.map((x) => x.appid), [101], 'tagMode=all 时多选类型必须同时具备');
+    // 类型词典返回当前区打折游戏数量
+    const tc = new Map(one.types.map((x) => [x.id, x.count]));
+    assert.equal(tc.get(1695), 2);
+    assert.equal(tc.get(1662), 2);
+    // 类型模式同样只抽打折游戏（把 102 临时在独立副本中改为无折扣验证）
+    const ndDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sl-rnd-disc-'));
+    const ndFile = path.join(ndDir, 'nd.sqlite');
+    fs.copyFileSync(FIX_DB, ndFile);
+    const w = new DatabaseSync(ndFile);
+    w.prepare('UPDATE price SET discount_pct=0 WHERE appid=102').run();
+    w.close();
+    const nd = store.randomPicks(store.open(ndFile), { region: 'cn', mode: 'type', seed: 11, size: 24, tags: '1695' });
+    assert.deepEqual(nd.items.map((x) => x.appid), [101], '不打折的游戏不参与类型随机');
+    assert.equal(new Map(nd.types.map((x) => [x.id, x.count])).get(1695), 1, '类型计数只统计打折游戏');
+    d = store.open(FIX_DB);
+
     const none = store.randomPicks(d, { region: 'cn', mode: 'type', seed: 11, size: 24, tags: '999999' });
     assert.equal(none.total, 0);
     assert.deepEqual(none.items, []);
@@ -246,8 +264,8 @@ test('HTTP API：/api/tags 目录、/api/deals 标签与折扣率筛选、静态
         assert.deepEqual((await rRange.json()).items.map((x) => x.appid).sort(), [101, 102, 104]);
 
         const page = await (await fetch(base + '/deals')).text();
-        assert.match(page, /assets\/app\.js\?v=14/);
-        assert.match(page, /assets\/app\.css\?v=14/);
+        assert.match(page, /assets\/app\.js\?v=15/);
+        assert.match(page, /assets\/app\.css\?v=15/);
         const js = await (await fetch(base + '/assets/app.js')).text();
         assert.ok(js.includes('sl-disc-panel') && js.includes('sl-tag-panel') && js.includes('f-disc-range'));
         assert.ok(js.includes('alert-bell') && js.includes('steamvault.cn/price-alert'), '顶栏包含降价提醒铃铛链接');

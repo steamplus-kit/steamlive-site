@@ -1478,17 +1478,17 @@ html[data-theme="light"] .rk-low { --rk-tint: rgba(101, 163, 13, .12); --rk-key:
 /* ===========================================================================
    随机推荐（/random 页面 + 首页「随机推荐」栏）
    ---------------------------------------------------------------------------
-   卡片结构参考 lucky-hub 随机页：封面角标（折扣 / 在线 / 史低）、圆形星标收藏、
-   社区标签、口碑与发售日、现价与划线原价、全球最低价区与本区价差。
-   颜色全部走主题变量，明暗 / 三套皮肤自动适配。
+   · 桌面与平板宽屏每行 4 列；≤680px 手机 2 列紧凑卡片；≤340px 极窄屏回退单列不挤压
+   · 卡片精简信息密度：标题固定两行高度对齐、标签/口碑单行省略、价差单行不折行
+   · 颜色全部走主题变量，明暗与三套皮肤自动适配
    =========================================================================== */
 .rnd-page [hidden] { display: none !important; }
-.rnd-head { margin-top: 22px; }
+.rnd-head { margin-top: 20px; }
 .rnd-head .section-head { margin-bottom: 10px; }
 .rnd-head .section-head b { color: var(--txt); font-variant-numeric: tabular-nums; }
 .rnd-tabs { display: inline-flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 12px; }
 .rnd-tab {
-  display: inline-flex; align-items: center; gap: 6px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   padding: 9px 18px; border-radius: 11px; border: 1px solid var(--line);
   background: var(--panel); color: var(--txt-dim); font-family: inherit;
   font-size: 13.5px; font-weight: 650; cursor: pointer;
@@ -1498,11 +1498,11 @@ html[data-theme="light"] .rk-low { --rk-tint: rgba(101, 163, 13, .12); --rk-key:
 .rnd-tab:hover { color: var(--txt-strong); border-color: var(--line-strong); }
 .rnd-tab.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .rnd-tab.on em { background: rgba(0, 0, 0, .16); color: inherit; }
-.rnd-note { margin: 0; color: var(--txt-mute); font-size: 12.5px; line-height: 1.7; }
+.rnd-note { margin: 0; color: var(--txt-mute); font-size: 12.5px; line-height: 1.65; }
 
 .rnd-bar {
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-  padding: 10px 14px; margin-top: 14px; border-radius: 14px;
+  padding: 10px 14px; margin-top: 12px; border-radius: 14px;
 }
 .rnd-shuffle {
   display: inline-flex; align-items: center; gap: 7px; padding: 9px 17px; min-height: 38px;
@@ -1511,7 +1511,7 @@ html[data-theme="light"] .rk-low { --rk-tint: rgba(101, 163, 13, .12); --rk-key:
   background: var(--accent); box-shadow: 0 4px 14px var(--accent-glow);
   transition: filter .15s ease, transform .15s ease;
 }
-.rnd-shuffle svg { width: 16px; height: 16px; }
+.rnd-shuffle svg { width: 16px; height: 16px; flex: none; }
 .rnd-shuffle:hover { filter: brightness(1.07); transform: translateY(-1px); }
 .rnd-shuffle:disabled { opacity: .65; cursor: wait; transform: none; }
 .rnd-shuffle.loading svg { animation: rnd-spin .9s linear infinite; }
@@ -1519,7 +1519,7 @@ html[data-theme="light"] .rk-low { --rk-tint: rgba(101, 163, 13, .12); --rk-key:
 .rnd-status { font-size: 12.5px; color: var(--txt-mute); font-variant-numeric: tabular-nums; }
 .rnd-rules-btn {
   margin-left: auto; border: 0; background: none; padding: 6px 4px; cursor: pointer;
-  color: var(--txt-dim); font-family: inherit; font-size: 12.5px;
+  color: var(--txt-dim); font-family: inherit; font-size: 12.5px; white-space: nowrap;
 }
 .rnd-rules-btn:hover { color: var(--accent); }
 .rnd-rules { margin-top: 10px; padding: 13px 16px 14px; border-radius: 13px; font-size: 12.5px; color: var(--txt-dim); line-height: 1.75; }
@@ -1528,9 +1528,20 @@ html[data-theme="light"] .rk-low { --rk-tint: rgba(101, 163, 13, .12); --rk-key:
 
 .rnd-type { margin-top: 12px; padding: 14px 16px 15px; border-radius: 14px; }
 .rnd-type-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.rnd-type-head strong { color: var(--txt-strong); font-size: 14px; }
+.rnd-type-head strong { color: var(--txt-strong); font-size: 14px; white-space: nowrap; }
 .rnd-type-hint { font-size: 12px; color: var(--txt-mute); }
-.rnd-type-head .sl-mini-btn { margin-left: auto; }
+.rnd-type-hint b { color: var(--accent); font-variant-numeric: tabular-nums; }
+.rnd-type-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.rnd-match-seg {
+  display: inline-flex; align-items: center; border: 1px solid var(--line);
+  border-radius: 9px; overflow: hidden; background: var(--panel-hi);
+}
+.rnd-match-seg button {
+  border: 0; background: transparent; color: var(--txt-dim); font-family: inherit;
+  font-size: 12px; line-height: 1; padding: 7px 11px; min-height: 32px; cursor: pointer;
+  transition: background-color .12s ease, color .12s ease;
+}
+.rnd-match-seg button.on { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
 .rnd-type-selected { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .rnd-sel-chip {
   display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 7px;
@@ -1538,9 +1549,10 @@ html[data-theme="light"] .rk-low { --rk-tint: rgba(101, 163, 13, .12); --rk-key:
   font-family: inherit; font-size: 12px; font-weight: 650; cursor: pointer;
 }
 .rnd-sel-chip:hover { filter: brightness(1.1); }
-.rnd-type-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 11px 0 10px; }
-.rnd-type-tools .search-input { flex: 1 1 200px; max-width: 340px; min-height: 34px; padding: 5px 11px; font-size: 12.5px; }
-.rnd-type-list { display: flex; flex-wrap: wrap; gap: 7px; max-height: 216px; overflow-y: auto; align-content: flex-start; padding-right: 4px; }
+.rnd-type-body { margin-top: 10px; }
+.rnd-type-tools { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.rnd-type-tools .search-input { flex: 1 1 220px; max-width: 360px; min-height: 34px; padding: 5px 11px; font-size: 12.5px; }
+.rnd-type-list { display: flex; flex-wrap: wrap; gap: 7px; max-height: 196px; overflow-y: auto; align-content: flex-start; padding-right: 4px; }
 .rnd-type-chip {
   display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 11px; border-radius: 999px;
   border: 1px solid var(--line); background: var(--input-bg); color: var(--txt);
@@ -1550,16 +1562,16 @@ html[data-theme="light"] .rk-low { --rk-tint: rgba(101, 163, 13, .12); --rk-key:
 .rnd-type-chip em { font-style: normal; font-size: 11px; color: var(--txt-mute); font-variant-numeric: tabular-nums; }
 .rnd-type-chip:hover { border-color: var(--accent); color: var(--txt-strong); }
 .rnd-type-chip.on { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); font-weight: 650; }
-.rnd-type-chip.on em { color: inherit; opacity: .75; }
+.rnd-type-chip.on em { color: inherit; opacity: .8; }
 .rnd-type-empty { font-size: 12.5px; color: var(--txt-mute); line-height: 1.7; }
 
-.rnd-grid { margin-top: 16px; }
-.rnd-empty { grid-column: 1 / -1; padding: 40px 12px; }
-.rnd-foot { min-height: 8px; }
+/* 4 列网格：覆盖通用 .grid.cols-4 媒体规则（ specificity + 后置双保险） */
+.grid.cols-4.rnd-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-top: 16px; }
+.rnd-empty { grid-column: 1 / -1; padding: 36px 14px; line-height: 1.7; }
 
 /* ---- 随机推荐卡片 ---- */
 .rcard {
-  position: relative; display: flex; flex-direction: column; overflow: hidden;
+  position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden;
   background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
   transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease;
 }
@@ -1572,7 +1584,8 @@ html[data-theme="light"] .rk-low { --rk-tint: rgba(101, 163, 13, .12); --rk-key:
   background: linear-gradient(180deg, rgba(7, 11, 22, .18) 0%, transparent 34%, rgba(7, 11, 22, .52) 100%);
 }
 .rc-online {
-  position: absolute; right: 8px; top: 8px; z-index: 1;
+  position: absolute; right: 8px; top: 8px; z-index: 1; max-width: 56%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 650; color: #eaf4ff;
   background: rgba(8, 14, 26, .72); border: 1px solid rgba(140, 175, 215, .24);
   backdrop-filter: blur(6px); font-variant-numeric: tabular-nums;
@@ -1583,60 +1596,120 @@ html[data-theme="light"] .rk-low { --rk-tint: rgba(101, 163, 13, .12); --rk-key:
   background: linear-gradient(135deg, var(--good-2), #86b300);
   box-shadow: 0 3px 10px rgba(0, 0, 0, .35);
 }
-.rc-star {
-  position: absolute; right: 8px; bottom: 8px; z-index: 4;
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 34px; height: 34px; padding: 0; border-radius: 50%; cursor: pointer;
-  color: #eaf4ff; background: rgba(8, 14, 26, .66); border: 1px solid rgba(180, 205, 235, .35);
-  backdrop-filter: blur(6px); transition: transform .15s ease, color .15s ease, border-color .15s ease, background-color .15s ease;
-}
-.rc-star svg { width: 17px; height: 17px; }
-.rc-star:hover { transform: scale(1.08); border-color: var(--accent); color: var(--accent); }
-.rc-star.on { color: #ffd24a; border-color: rgba(255, 210, 74, .8); background: rgba(40, 32, 6, .72); }
-.rc-star.on svg { fill: currentColor; }
-.rcard-body { padding: 12px 14px 13px; display: flex; flex-direction: column; gap: 7px; flex: 1; }
+.rcard-body { padding: 12px 14px 13px; display: flex; flex-direction: column; gap: 7px; flex: 1; min-width: 0; }
 .rc-title {
-  color: var(--txt-strong); font-size: 15px; font-weight: 700; line-height: 1.35;
+  color: var(--txt-strong); font-size: 15px; font-weight: 700; line-height: 1.35; min-height: 2.7em;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   transition: color .15s ease;
 }
 .rc-title::after { content: ''; position: absolute; inset: 0; z-index: 2; }
 .rc-title:hover { color: var(--accent); }
-.rc-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.rc-tags { display: flex; flex-wrap: nowrap; gap: 5px; overflow: hidden; }
 .rc-tag {
-  display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  display: inline-block; flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   padding: 1px 8px; border-radius: 5px; font-size: 11.5px; color: var(--txt-dim);
   background: var(--panel-hi); border: 1px solid var(--line);
 }
-.rc-reviews { font-size: 12px; color: var(--txt-mute); line-height: 1.55; }
+.rc-reviews {
+  font-size: 12px; color: var(--txt-mute); line-height: 1.5;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .rc-reviews .dot { opacity: .55; }
 .rc-price { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-top: auto; }
 .rc-price .price-now { font-size: 17px; }
 .rc-region {
-  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-  padding-top: 8px; border-top: 1px dashed var(--line); font-size: 12px; color: var(--txt-dim);
+  display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; overflow: hidden;
+  padding-top: 8px; border-top: 1px dashed var(--line); font-size: 12px; color: var(--txt-dim); white-space: nowrap;
 }
 .rc-region .flag-svg { width: 17px; height: 13px; border-radius: 3px; flex: none; box-shadow: 0 0 0 1px rgba(140, 175, 215, .28); }
-.rc-region-name { color: var(--txt-dim); }
-.rc-region-price { color: var(--txt); font-weight: 650; font-variant-numeric: tabular-nums; }
-.rc-cmp { margin-left: auto; font-style: normal; font-size: 11.5px; font-weight: 650; white-space: nowrap; }
+.rc-region-name { color: var(--txt-dim); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rc-region-price { color: var(--txt); font-weight: 650; font-variant-numeric: tabular-nums; flex: none; }
+.rc-cmp { margin-left: auto; font-style: normal; font-size: 11.5px; font-weight: 650; white-space: nowrap; flex: none; }
 .rc-cmp.save { color: var(--price); }
 .rc-cmp.more { color: var(--warn); }
 .rc-cmp.base { color: var(--txt-mute); font-weight: 550; }
 
+@media (max-width: 1080px) {
+  .grid.cols-4.rnd-grid { gap: 11px; }
+  .rcard-body { padding: 11px 12px 12px; }
+}
+
+/* 平板与窄桌面（561–1024px）：导航独占第二行，7 个栏目全部可见不被右侧工具挤出视口 */
+@media (min-width: 561px) and (max-width: 1024px) {
+  .topbar-inner { flex-wrap: wrap; height: auto; padding-top: 10px; padding-bottom: 0; gap: 6px 14px; }
+  .topbar-tools { margin-left: auto; }
+  .nav { order: 3; width: 100%; flex: 1 1 100%; height: 38px; margin-left: 0; }
+  .nav a { height: 38px; padding: 0 10px; font-size: 13.5px; }
+}
+@media (min-width: 561px) and (max-width: 680px) {
+  .nav a { padding: 0 8px; font-size: 13px; }
+}
+
 @media (max-width: 820px) {
-  .rnd-tab { padding: 8px 14px; font-size: 13px; }
-  .rnd-rules-btn { margin-left: 0; }
-  .rc-title { font-size: 14.5px; }
+  .grid.cols-4.rnd-grid { gap: 10px; }
+  .rc-title { font-size: 13.5px; }
+  .rc-tag { font-size: 10.5px; padding: 1px 6px; }
+  .rc-tag:nth-child(n+3) { display: none; }
+  .rc-reviews { font-size: 11px; }
+  .rc-region { gap: 4px; font-size: 11px; }
+  .rc-region .flag-svg { width: 14px; height: 11px; }
+  .rc-region-price { font-size: 11.5px; }
+  .rc-cmp { font-size: 10.5px; }
 }
-@media (max-width: 560px) {
-  .rnd-bar { padding: 10px 12px; }
-  .rnd-shuffle { flex: 1 1 auto; justify-content: center; }
-  .rnd-status { flex: 1 1 100%; order: 3; }
-  .rnd-tabs { display: flex; }
-  .rnd-tab { flex: 1 1 auto; justify-content: center; padding: 8px 10px; }
-  .rc-region { font-size: 11.5px; }
+
+/* 手机竖屏：两列紧凑卡片（比单列少一半滚动），控制区全宽易点 */
+@media (max-width: 680px) {
+  .wrap.rnd-page { padding: 0 12px; }
+  .rnd-head { margin-top: 14px; }
+  .rnd-head .section-head .sub { font-size: 12px; }
+  .rnd-tabs { display: grid; grid-template-columns: 1fr 1fr; width: 100%; gap: 8px; margin-bottom: 10px; }
+  .rnd-tab { padding: 8px 10px; min-height: 40px; font-size: 13.5px; }
+  .rnd-note { font-size: 12px; line-height: 1.6; }
+  .rnd-bar { padding: 10px 12px; gap: 8px 10px; margin-top: 10px; }
+  .rnd-shuffle { flex: 1 1 auto; justify-content: center; min-height: 40px; padding: 8px 12px; font-size: 13px; }
+  .rnd-rules-btn { margin-left: 0; padding: 8px 4px; font-size: 12px; }
+  .rnd-status { flex: 1 1 100%; order: 3; font-size: 12px; }
+
+  .rnd-type { padding: 11px 12px 12px; margin-top: 10px; }
+  .rnd-type-head { gap: 8px; row-gap: 8px; }
+  .rnd-type-head strong { font-size: 13.5px; }
+  .rnd-type-hint { flex: 1 1 auto; font-size: 11px; }
+  .rnd-type-actions { order: 3; margin-left: auto; }
+  .rnd-match-seg { order: 4; width: 100%; margin-left: 0; }
+  .rnd-match-seg button { flex: 1 1 50%; min-height: 34px; padding: 7px 9px; font-size: 12px; }
+  .rnd-type-tools { margin-top: 0; margin-bottom: 8px; }
+  .rnd-type-tools .search-input { flex: 1 1 100%; max-width: none; width: 100%; min-height: 36px; }
+  .rnd-type-list { max-height: 150px; gap: 6px; padding-right: 2px; }
+  .rnd-type-chip { min-height: 34px; padding: 5px 11px; font-size: 12.5px; }
+
+  .grid.cols-4.rnd-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+  .rcard { border-radius: 11px; }
+  .rcard-body { padding: 9px 10px 10px; gap: 5px; }
+  .rcard .discount-badge { left: 6px; top: 6px; font-size: 11.5px; padding: 2px 6px; }
+  .rc-online { right: 6px; top: 6px; font-size: 10px; padding: 2px 5px; }
+  .rc-low { left: 6px; bottom: 6px; font-size: 10px; padding: 2px 6px; }
+  .rc-title { font-size: 13px; line-height: 1.35; min-height: 2.7em; }
+  .rc-tags { gap: 4px; }
+  .rc-tag { font-size: 10.5px; padding: 0 6px; }
+  .rc-tag:nth-child(n+3) { display: none; }
+  .rc-reviews { font-size: 10.5px; line-height: 1.45; }
+  .rc-price { gap: 6px; }
+  .rc-price .price-now { font-size: 15px; }
+  .rc-price .price-was { font-size: 11px; }
+  .rc-region { gap: 4px; font-size: 11px; padding-top: 6px; }
+  .rc-region-name { display: none; }
+  .rc-region-price { font-size: 11.5px; }
+  .rc-cmp { font-size: 10.5px; margin-left: auto; }
+  .rnd-empty { padding: 28px 10px; font-size: 12.5px; }
 }
+
+/* 极窄屏 / 分屏（≤340px）：单列不挤压，信息完整可读 */
+@media (max-width: 340px) {
+  .grid.cols-4.rnd-grid { grid-template-columns: 1fr; }
+  .rc-region-name { display: inline; }
+  .rnd-match-seg { margin-left: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rnd-shuffle.loading svg { animation: none; }
   .rcard, .rcard-media img { transition: none; }

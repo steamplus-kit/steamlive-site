@@ -16,7 +16,7 @@ SteamLive displays data and does not collect it. A separate collector, not inclu
 - Browse and filter current deals with a discount-strength slider (in 折 units and percentage off), quick discount presets, historical-low toggle, genre, price and rating filters, and share the filtered URL.
 - Filter discounted deals and the region-locked catalog by Steam community tags: include/exclude mode, multi-tag AND (all) or OR (any) matching, preset gameplay tag groups, and bilingual tag search.
 - Rank games by players, discount, rating or historical low.
-- Draw random picks from the whole catalog (weighted by rating and heat), from Steam community tags, or from locally starred favorites.
+- Draw random discounted picks (on-sale paid games in the selected region) either across all discounts weighted by rating and heat or by chosen preference types; preferences are saved in the browser.
 - Compare one game's price across every collected region.
 - List games that are not sold in the China region, with prices from elsewhere.
 - Convert currencies and check whether a wallet top-up quote is fair.
@@ -83,6 +83,8 @@ The first three list themes, create one roundup and create the weekly set. The f
 ### Filter API parameters
 
 `/api/deals` additionally accepts `minDiscount` and `maxDiscount` (discount percentage range, 0–100), `lowOnly=1` (price at observed low), `tags` (comma-separated Steam tag IDs), `tagMode` (`all` default or `any`), `excludeTags` (comma-separated tag IDs), and `tagGroups` (comma-separated preset group keys from `/api/tags`). `/api/locked` accepts the same `tags`, `tagMode`, `excludeTags` and `tagGroups` parameters. `GET /api/tags` returns the tag dictionary with occurrence counts, preset gameplay groups and cache sync status.
+
+`GET /api/random` draws from discounted paid games in `region`: `mode=all` (default, weighted by rating and heat) or `mode=type` (pass `tags` as comma-separated Steam tag IDs and `tagMode=any` default or `all` to require every selected type). It also accepts `minDiscount` (0–95), `seed`, `offset` and `size` (1–24, default 24). Every response includes `types`, the preset type list with discounted game counts per type, so the type picker needs no extra request. `mode=fav` is retired and falls back to `all`.
 
 ## Development
 

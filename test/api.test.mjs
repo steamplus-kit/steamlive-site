@@ -240,23 +240,28 @@ test('home: 促销窗口取截止时间众数，空库不炸', () => {
     assert.equal(h.featured[0].hero, 'https://img/hero1.jpg');
 });
 
-test('randomPicks: 同 seed 顺序稳定、逐批翻页不重不丢、区域与最低价区口径', () => {
-    const d = store.open(FIXTURE);
+test('randomPicks: 只抽当前区打折非免费游戏、同 seed 稳定、翻页不重不漏', () => {
+    const randFile = path.join(tmp, 'fx-rand.sqlite');
+    fs.copyFileSync(FIXTURE, randFile);
+    const w = new DatabaseSync(randFile);
+    // 让 appid 2 在 CN 区打折（40%），appid 3 保持原价（discount=0 不应进随机池）
+    w.prepare("UPDATE price SET discount_pct=40, price_local=25.2 WHERE appid=2 AND region='cn'").run();
+    w.close();
+
+    const d = store.open(randFile);
     const a = store.randomPicks(d, { region: 'cn', mode: 'all', seed: 42, size: 10, offset: 0 });
     const b = store.randomPicks(d, { region: 'cn', mode: 'all', seed: 42, size: 10, offset: 0 });
     assert.deepEqual(a.items.map((x) => x.appid), b.items.map((x) => x.appid), '同一 seed 的牌堆顺序确定');
-    assert.equal(a.total, 3, 'CN 区在售非免费游戏 3 款（含折合价缺失但本区有价的 appid 3）');
+    assert.equal(a.total, 2, 'CN 区打折非免费只有 appid 1 与 2 两款，原价 appid 3 不进池');
+    assert.ok(a.items.every((x) => x.discount > 0 && !x.isFree), '返回项全部是打折非免费游戏');
     assert.equal(a.remaining, 0);
     assert.equal(a.seed, 42);
-    // 逐批翻页：同一 seed 下 offset 0/1/2 取完整个池且互不重复
+    // 逐批翻页：同一 seed 下 offset 0/1 取完整个池且互不重复
     const p0 = store.randomPicks(d, { region: 'cn', mode: 'all', seed: 7, size: 1, offset: 0 });
     const p1 = store.randomPicks(d, { region: 'cn', mode: 'all', seed: 7, size: 1, offset: 1 });
-    const p2 = store.randomPicks(d, { region: 'cn', mode: 'all', seed: 7, size: 1, offset: 2 });
-    assert.deepEqual([p0.items[0], p1.items[0], p2.items[0]].map((x) => x.appid).sort(), [1, 2, 3],
-        '一轮内覆盖全池且不重复');
-    assert.equal(p0.remaining, 2);
-    assert.equal(p1.remaining, 1);
-    assert.equal(p2.remaining, 0);
+    assert.deepEqual([p0.items[0], p1.items[0]].map((x) => x.appid).sort(), [1, 2], '一轮内覆盖全池且不重复');
+    assert.equal(p0.remaining, 1);
+    assert.equal(p1.remaining, 0);
     // 卡片字段：史低标记 + 最低价区 + 价差
     const one = a.items.find((x) => x.appid === 1);
     assert.equal(one.atLow, true, '现价 3 = 观测史低 3 → 史低');
@@ -267,38 +272,35 @@ test('randomPicks: 同 seed 顺序稳定、逐批翻页不重不丢、区域与�
     assert.equal(two.cheapest.region, 'cn');
     assert.equal(two.cheapest.isBase, true);
     assert.equal(two.cheapest.saveCny, 0);
-    const three = a.items.find((x) => x.appid === 3);
-    assert.equal(three.priceCny, null, '缺失的折合价保持 null，不写成 0');
-    assert.equal(three.cheapest, null, '没有可比较的折合价就不编最低区');
     assert.ok(Array.isArray(one.tagItems), '附带社区标签（无标签库时为空数组）');
-    // 区域切换：US 区只有 appid 1 有价
+    // 区域切换：US 区只有 appid 1 打折
     const us = store.randomPicks(d, { region: 'us', mode: 'all', seed: 42, size: 10 });
     assert.deepEqual(us.items.map((x) => x.appid), [1]);
     assert.equal(us.items[0].priceLocal, 1.99);
     assert.equal(us.items[0].currency, 'USD');
     assert.equal(us.items[0].cheapest.region, 'ua');
     assert.equal(us.items[0].cheapest.saveCny, 10.39);
-    // 参数净化：size 封顶 24、负 offset 归零、负 seed 取绝对值
+    // minDiscount 与参数越界保护
+    const md = store.randomPicks(d, { region: 'cn', mode: 'all', minDiscount: 50, seed: 1, size: 10 });
+    assert.equal(md.total, 1, 'minDiscount=50 只保留折扣 ≥50% 的游戏');
     const clamped = store.randomPicks(d, { region: 'cn', mode: 'all', seed: -5, size: 9999, offset: -3 });
     assert.equal(clamped.size, 24);
     assert.equal(clamped.offset, 0);
     assert.equal(clamped.seed, 5);
-    // 非法 mode 退回全站随机
-    assert.equal(store.randomPicks(d, { region: 'cn', mode: 'nonsense', seed: 1 }).mode, 'all');
+    // 类型词典随响应返回（无标签边车库时 count=0 也给出完整类型名）
+    assert.ok(Array.isArray(a.types) && a.types.length >= 20, '响应附带精选类型词典');
+    assert.ok(a.types.some((t) => t.name === '动作' && typeof t.count === 'number'));
+
+    store.open(FIXTURE);
 });
 
-test('randomPicks: 从收藏抽只返回传入 appid 与当前区在售的交集', () => {
+test('randomPicks: 从收藏抽已下架（mode=fav 回退折扣随机，忽略 ids）', () => {
     const d = store.open(FIXTURE);
-    const r = store.randomPicks(d, { region: 'cn', mode: 'fav', seed: 3, size: 24, ids: '3,999,1,3,abc,-2,2' });
-    assert.deepEqual(r.items.map((x) => x.appid).sort(), [1, 2, 3], '重复与非法 id 被丢弃，不存在于站内的 id 不出现');
-    assert.equal(r.total, 3);
-    const us = store.randomPicks(d, { region: 'us', mode: 'fav', seed: 3, size: 24, ids: '1,2,3' });
-    assert.deepEqual(us.items.map((x) => x.appid), [1], '当前区没有价格行的收藏不参与抽取');
-    assert.equal(us.total, 1);
-    const empty = store.randomPicks(d, { region: 'cn', mode: 'fav', seed: 3, size: 24, ids: '' });
-    assert.equal(empty.total, 0);
-    assert.deepEqual(empty.items, []);
-    assert.equal(empty.remaining, 0);
+    const r = store.randomPicks(d, { region: 'cn', mode: 'fav', seed: 3, size: 24, ids: '3,999,1,2' });
+    assert.equal(r.mode, 'all');
+    assert.deepEqual(r.items.map((x) => x.appid), [1], '只回退到当前区折扣池（appid 1），不再按收藏 ids 抽取');
+    assert.equal(r.total, 1);
+    assert.equal(store.randomPicks(d, { region: 'cn', mode: 'nonsense', seed: 1 }).mode, 'all');
 });
 
 test('home 三栏: 排行榜三列 top8 + 缺 free/upcoming 表的老库降级为空数组', () => {
@@ -884,22 +886,25 @@ test('HTTP: 缓存 stale-while-revalidate / Cache-Control 语义 / 模板静态�
         assert.equal(nf.status, 404);
         assert.equal(nf.headers.get('cache-control'), 'no-store');
 
-        // 随机推荐：页面 + API（同 seed 翻页不重、收藏模式）
+        // 随机推荐：页面 + API（只抽折扣、types 词典随响应返回、收藏模式已下架）
         const rndPage = await fetch(base + '/random');
         assert.equal(rndPage.status, 200);
         const rndHtml = await rndPage.text();
         assert.match(rndHtml, /data-page="random"/);
-        assert.match(rndHtml, /assets\/app\.js\?v=14/);
+        assert.match(rndHtml, /cols-4 rnd-grid/);
+        assert.match(rndHtml, /assets\/app\.js\?v=15/);
         const rnd1 = await (await fetch(base + '/api/random?region=cn&seed=42&size=2')).json();
-        assert.equal(rnd1.total, 3);
-        assert.equal(rnd1.items.length, 2);
-        assert.equal(rnd1.remaining, 1);
-        const rnd2 = await (await fetch(base + '/api/random?region=cn&seed=42&size=2&offset=2')).json();
-        assert.equal(rnd2.items.length, 1);
-        assert.equal(rnd2.remaining, 0);
-        assert.equal(new Set([...rnd1.items, ...rnd2.items].map((x) => x.appid)).size, 3, '翻页不重不漏');
-        const rndFav = await (await fetch(base + '/api/random?mode=fav&ids=1,999&seed=3')).json();
-        assert.deepEqual(rndFav.items.map((x) => x.appid), [1]);
+        assert.equal(rnd1.total, 1, '夹具库 CN 区只有 appid 1 在打折');
+        assert.equal(rnd1.items.length, 1);
+        assert.equal(rnd1.remaining, 0);
+        assert.ok(rnd1.items[0].discount > 0);
+        assert.ok(Array.isArray(rnd1.types) && rnd1.types.some((t) => t.name === '角色扮演'));
+        const rndTypeEmpty = await (await fetch(base + '/api/random?mode=type&seed=42')).json();
+        assert.equal(rndTypeEmpty.mode, 'type');
+        assert.equal(rndTypeEmpty.total, 0, '类型模式未选类型时返回空结果而非全站');
+        assert.ok(Array.isArray(rndTypeEmpty.types) && rndTypeEmpty.types.length > 0);
+        const rndFav = await (await fetch(base + '/api/random?mode=fav&ids=1,2&seed=3')).json();
+        assert.equal(rndFav.mode, 'all');
         assert.equal(rndFav.total, 1);
         // 地区/总数参数越界不报错
         const rndWide = await (await fetch(base + '/api/random?region=cn&size=999999&offset=-10&seed=abc')).json();
@@ -910,13 +915,13 @@ test('HTTP: 缓存 stale-while-revalidate / Cache-Control 语义 / 模板静态�
         // 模板带静态骨架屏（首帧不等 JS 就有布局），静态资源版本号对齐
         const dealsHtml = await (await fetch(base + '/deals')).text();
         assert.match(dealsHtml, /class="sk-card"/, 'deals 模板应内嵌卡片骨架屏');
-        assert.match(dealsHtml, /assets\/app\.js\?v=14/);
-        assert.match(dealsHtml, /assets\/app\.css\?v=14/);
+        assert.match(dealsHtml, /assets\/app\.js\?v=15/);
+        assert.match(dealsHtml, /assets\/app\.css\?v=15/);
         const homeHtml = await (await fetch(base + '/')).text();
         assert.match(homeHtml, /sk-hero/);
         assert.match(homeHtml, /sk-ranks/, '首页骨架屏应含排行榜三列占位');
         assert.match(homeHtml, /sk-posters/, '首页骨架屏应含海报卡占位');
-        assert.match(homeHtml, /assets\/app\.js\?v=14/, '静态资源版本号应与 app.js 的地区国旗 / 汇率页改动对齐');
+        assert.match(homeHtml, /assets\/app\.js\?v=15/, '静态资源版本号应与 app.js 的地区国旗 / 汇率页改动对齐');
         assert.doesNotMatch(homeHtml, /class="loading">加载中/, '首帧不再显示「加载中…」文案');
 
         // 汇率换算页（/fx）：模板 + 共享库静态资源 + 折算快照接口
@@ -955,8 +960,8 @@ test('HTTP: 缓存 stale-while-revalidate / Cache-Control 语义 / 模板静态�
         assert.match(homeHtml, /data-skin/, '首帧脚本提前套用站点主题');
         assert.match(appJs, /BASE \+ '\/fx'/, '入口指向 /fx');
         const regionHtml = await (await fetch(base + '/region')).text();
-        assert.match(regionHtml, /assets\/app\.js\?v=14/);
-        assert.match(regionHtml, /assets\/app\.css\?v=14/);
+        assert.match(regionHtml, /assets\/app\.js\?v=15/);
+        assert.match(regionHtml, /assets\/app\.css\?v=15/);
     } finally {
         await killAndWait(child);
     }

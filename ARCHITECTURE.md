@@ -41,7 +41,7 @@ SteamLive is one Node.js process that serves static pages and a JSON API from a 
 
 **Currency page.** The browser fetches public exchange rates itself. The server supplies only the rates the collector used, for comparison.
 
-**Random picks.** `/api/random` builds a seeded deck from a cached pool of the selected region's paid games. Site-wide decks are weighted by rating and heat, tag decks are uniform, and favorite decks only rank appids the browser sends. A seed keeps one deck stable across `offset` batches; the browser keeps favorites in local storage because the site has no accounts.
+**Random picks.** `/api/random` builds a seeded deck from a cached pool of the selected region's discounted paid games (`discount_pct > 0`, `is_free = 0`). Both site-wide (`all`) and preference-type (`type`, filtered by Steam tag IDs with `tagMode` `any` or `all`) decks are weighted by rating and heat. A seed keeps one deck stable across `offset` batches, and each response also returns the preset type list with discounted counts (`types`) so the picker needs no extra tag-catalog call. The browser stores preferred type IDs in local storage; favorite draws (`fav`) are retired and fall back to `all`.
 
 **Price alerts.** The server forwards a fixed set of RSS paths to the price alert service on the same machine. Every other path under `/price-alert/` is rejected, which keeps that service's admin API private.
 

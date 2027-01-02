@@ -438,8 +438,8 @@ function handle(req, res) {
     }
     if (route === '/random' || route === '/random.html' || route === '/random/') {
         htmlPage(req, res, 'random.html', {
-            title: '随机推荐 · 随机抽一款 Steam 好游戏 · SteamLive',
-            desc: 'Steam 随机推荐：全站随机、按 Steam 社区标签随机、从本机收藏随机，口碑与热度加权，换一批继续抽',
+            title: '随机折扣推荐 · 按喜好类型抽 Steam 打折游戏 · SteamLive',
+            desc: 'Steam 随机折扣推荐：从当前区打折游戏随机抽取，或勾选喜好类型按类型推荐，自动记住喜好，换一批继续抽',
         });
         log(`200 ${route}`);
         return;
@@ -591,16 +591,15 @@ function api(route, qs, db) {
     }
     if (route === '/api/random') {
         // 不放进通用响应缓存：牌堆本身在 store 内按 (数据快照, 条件, seed) 记忆化，无需再存一份结果
-        const modeRaw = qs.get('mode');
         return store.randomPicks(db, {
             region,
-            mode: modeRaw === 'type' || modeRaw === 'fav' ? modeRaw : 'all',
+            mode: qs.get('mode') === 'type' ? 'type' : 'all',
             tags: (qs.get('tags') || '').slice(0, 240),
-            tagMode: qs.get('tagMode') === 'any' ? 'any' : 'all',
+            tagMode: qs.get('tagMode') === 'all' ? 'all' : 'any',
+            minDiscount: floatParam(qs.get('minDiscount'), 0, 0, 95),
             seed: numParam(qs.get('seed'), 1, 1, 2147483647),
             offset: numParam(qs.get('offset'), 0, 0, 1000000),
             size: numParam(qs.get('size'), 24, 1, 24),
-            ids: (qs.get('ids') || '').slice(0, 2000),
         });
     }
     if (route === '/api/rank') {
