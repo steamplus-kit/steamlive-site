@@ -162,6 +162,28 @@ test('折扣率筛选：minDiscount / maxDiscount 区间与 lowOnly 史低筛选
     assert.deepEqual(rLow.items.map((x) => x.appid), [102, 101], '现价等于观测史低的 101 与 102 命中');
 });
 
+test('随机推荐（随机类型）：按所选社区标签 AND 抽取，空/非法标签不冒充全站', () => {
+    const d = store.open(FIX_DB);
+    const one = store.randomPicks(d, { region: 'cn', mode: 'type', seed: 11, size: 24, tags: '1695' });
+    assert.deepEqual(one.items.map((x) => x.appid).sort(), [101, 102]);
+    assert.equal(one.total, 2);
+    assert.ok(one.items[0].tagItems.length >= 1, '随机卡片带社区标签 chip');
+    const both = store.randomPicks(d, { region: 'cn', mode: 'type', seed: 11, size: 24, tags: '1695,1662', tagMode: 'all' });
+    assert.deepEqual(both.items.map((x) => x.appid), [101], '多选类型必须同时具备');
+    const none = store.randomPicks(d, { region: 'cn', mode: 'type', seed: 11, size: 24, tags: '999999' });
+    assert.equal(none.total, 0);
+    assert.deepEqual(none.items, []);
+    const empty = store.randomPicks(d, { region: 'cn', mode: 'type', seed: 11, size: 24, tags: '' });
+    assert.equal(empty.total, 0, '没选类型时返回空池，不拿全站结果冒充类型筛选');
+    const junk = store.randomPicks(d, { region: 'cn', mode: 'type', seed: 11, size: 24, tags: '1695) OR 1=1 --' });
+    assert.equal(junk.total, 0, '注入字符串被净化为无有效标签');
+    // 分页：同 seed 逐批取完且不重复
+    const q1 = store.randomPicks(d, { region: 'cn', mode: 'type', seed: 5, size: 1, tags: '1695,1662', tagMode: 'any' });
+    const q2 = store.randomPicks(d, { region: 'cn', mode: 'type', seed: 5, size: 1, offset: 1, tags: '1695,1662', tagMode: 'any' });
+    const q3 = store.randomPicks(d, { region: 'cn', mode: 'type', seed: 5, size: 1, offset: 2, tags: '1695,1662', tagMode: 'any' });
+    assert.deepEqual([q1.items[0], q2.items[0], q3.items[0]].map((x) => x.appid).sort(), [101, 102, 104]);
+});
+
 test('game 详情与 appidsMatchingTagFilter 集合查询', () => {
     const g = store.game(store.open(FIX_DB), 102);
     assert.ok(g.tagItems.some((t) => t.id === 1695 && t.name === '开放世界'));
@@ -224,8 +246,8 @@ test('HTTP API：/api/tags 目录、/api/deals 标签与折扣率筛选、静态
         assert.deepEqual((await rRange.json()).items.map((x) => x.appid).sort(), [101, 102, 104]);
 
         const page = await (await fetch(base + '/deals')).text();
-        assert.match(page, /assets\/app\.js\?v=13/);
-        assert.match(page, /assets\/app\.css\?v=13/);
+        assert.match(page, /assets\/app\.js\?v=14/);
+        assert.match(page, /assets\/app\.css\?v=14/);
         const js = await (await fetch(base + '/assets/app.js')).text();
         assert.ok(js.includes('sl-disc-panel') && js.includes('sl-tag-panel') && js.includes('f-disc-range'));
         assert.ok(js.includes('alert-bell') && js.includes('steamvault.cn/price-alert'), '顶栏包含降价提醒铃铛链接');

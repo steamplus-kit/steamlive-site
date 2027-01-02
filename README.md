@@ -16,6 +16,7 @@ SteamLive displays data and does not collect it. A separate collector, not inclu
 - Browse and filter current deals with a discount-strength slider (in 折 units and percentage off), quick discount presets, historical-low toggle, genre, price and rating filters, and share the filtered URL.
 - Filter discounted deals and the region-locked catalog by Steam community tags: include/exclude mode, multi-tag AND (all) or OR (any) matching, preset gameplay tag groups, and bilingual tag search.
 - Rank games by players, discount, rating or historical low.
+- Draw random picks from the whole catalog (weighted by rating and heat), from Steam community tags, or from locally starred favorites.
 - Compare one game's price across every collected region.
 - List games that are not sold in the China region, with prices from elsewhere.
 - Convert currencies and check whether a wallet top-up quote is fair.

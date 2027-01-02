@@ -436,6 +436,14 @@ function handle(req, res) {
         log(`200 ${route} ${Date.now() - t0}ms`);
         return;
     }
+    if (route === '/random' || route === '/random.html' || route === '/random/') {
+        htmlPage(req, res, 'random.html', {
+            title: '随机推荐 · 随机抽一款 Steam 好游戏 · SteamLive',
+            desc: 'Steam 随机推荐：全站随机、按 Steam 社区标签随机、从本机收藏随机，口碑与热度加权，换一批继续抽',
+        });
+        log(`200 ${route}`);
+        return;
+    }
     if (route === '/deals' || route === '/deals.html') { htmlPage(req, res, 'deals.html'); log(`200 ${route}`); return; }
     if (route === '/rank' || route === '/rank.html') { htmlPage(req, res, 'rank.html'); log(`200 ${route}`); return; }
     if (route === '/region' || route === '/region.html') { htmlPage(req, res, 'region.html'); log(`200 ${route}`); return; }
@@ -580,6 +588,20 @@ function api(route, qs, db) {
         };
         const key = 'deals:' + JSON.stringify(opts);
         return cached(key, () => store.deals(db, opts));
+    }
+    if (route === '/api/random') {
+        // 不放进通用响应缓存：牌堆本身在 store 内按 (数据快照, 条件, seed) 记忆化，无需再存一份结果
+        const modeRaw = qs.get('mode');
+        return store.randomPicks(db, {
+            region,
+            mode: modeRaw === 'type' || modeRaw === 'fav' ? modeRaw : 'all',
+            tags: (qs.get('tags') || '').slice(0, 240),
+            tagMode: qs.get('tagMode') === 'any' ? 'any' : 'all',
+            seed: numParam(qs.get('seed'), 1, 1, 2147483647),
+            offset: numParam(qs.get('offset'), 0, 0, 1000000),
+            size: numParam(qs.get('size'), 24, 1, 24),
+            ids: (qs.get('ids') || '').slice(0, 2000),
+        });
     }
     if (route === '/api/rank') {
         const opts = {

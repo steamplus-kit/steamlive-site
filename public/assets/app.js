@@ -220,6 +220,7 @@ const NAV = [
   { href: '', label: '首页', key: 'home' },
   { href: 'deals', label: '折扣中心', key: 'deals' },
   { href: 'rank', label: '排行榜', key: 'rank' },
+  { href: 'random', label: '随机推荐', key: 'random' },
   { href: 'region', label: '地区低价', key: 'region' },
   { href: 'locked', label: '锁区游戏', key: 'locked' },
   { href: 'news', label: '资讯', key: 'news' },
@@ -796,6 +797,11 @@ function prefetchForPage() {
     if (PAGE === 'locked') return { locked: guard(api('locked?' + lockedQs(lockedInitState()))) };
     if (PAGE === 'game') return { game: guard(api('game/' + encodeURIComponent(gameAppid()))) };
     if (PAGE === 'news') return { news: guard(api('news?' + newsQs(newsInitState()))) };
+    if (PAGE === 'random') {
+      const s = randomInitState();
+      const skip = (s.mode === 'type' && !s.tags.length) || (s.mode === 'fav' && !favIds().length);
+      return { randomState: s, random: skip ? null : guard(api('random?' + randomQs(s))) };
+    }
     if (PAGE === 'post') {
       if (postMissing()) return {};
       return {
@@ -1551,6 +1557,15 @@ function renderHomeSkeleton(data) {
     <div class="grid cols-4">${picks.map((x, i) => card(x, { delay: (i % 4) * 60 })).join('') || '<div class="empty">暂无数据</div>'}</div>
   </section>
 
+  <section class="section" id="sl-random">
+    <div class="section-head"><h2>随机推荐</h2><span class="sub">按口碑与热度加权 · 换一批再抽一组</span>
+      <span class="head-links">
+        <button class="sl-mini-btn" id="hm-random-more" type="button">换一批</button>
+        <a class="more" href="${esc(BASE + '/random?region=' + encodeURIComponent(cn))}">随机抽一批 →</a>
+      </span></div>
+    <div class="grid cols-4" id="hm-random-grid">${Array.from({ length: 4 }, () => '<div class="sk-card"><div class="skeleton sk-thumb"></div><div class="sk-lines"><div class="skeleton sk-line w80"></div><div class="skeleton sk-line w60"></div><div class="skeleton sk-line w40"></div></div></div>').join('')}</div>
+  </section>
+
   <section class="section">
     <div class="section-head"><h2>热卖打折</h2><span class="sub">按在线人数（Steam 公开榜单）排序</span>
       <a class="more" href="${esc(BASE + '/rank?type=players&region=' + cn)}">完整排行 →</a></div>
@@ -1677,6 +1692,7 @@ async function renderHome(pre) {
   const hero = $('#sl-hero');
   if (hero) initCarousel(hero);
   startSaleCountdown();
+  initHomeRandom(region());
   initReveal(root);
   initCountUp(root);
 }
@@ -2501,6 +2517,495 @@ async function renderPost(pre) {
 }
 
 // ---------------------------------------------------------------------------
+// 随机推荐（/random 独立页 + 首页「随机推荐」栏）
+//   · 收藏保存在浏览器 localStorage（sl.favs），不登录、不上传
+//   · 牌堆由服务端 /api/random 生成：all 按口碑热度加权、type 按 Steam 社区标签、fav 从收藏里抽
+// ---------------------------------------------------------------------------
+const FAV_KEY = 'sl.favs';
+const RND_MAX_TAGS = 20;
+const RND_NOTES = {
+  all: '全站随机不使用游戏库：从当前区在售的非免费游戏里按口碑（好评率）与热度（在线人数、评测量）加权抽取，同一轮内不重复。',
+  type: '随机类型按所选 Steam 社区标签抽取：可多选，多选时必须同时具备所选类型；等概率抽取，不读取 Steam 账号或游戏库。',
+  fav: '从收藏抽：只抽你在本机浏览器里星标收藏的游戏（收藏只存在本机 localStorage）。本站不提供 Steam 账号绑定，因此不做「猜你喜欢 / 从我的库里抽」。',
+};
+const RND_RULES_HTML = `
+  <b>推荐规则</b>
+  <ul>
+    <li><b>全站随机</b>：范围是当前区在售、非免费且带封面的游戏；权重按「好评率<sup>2.2</sup> × 在线热度 + 评测量」计算，口碑好、在线多的游戏更容易被抽到。同一轮内不放回，抽完自动进入下一轮。</li>
+    <li><b>随机类型</b>：类型来自本机缓存的 Steam 社区标签；多选时需同时具备所选类型（同时包含），此模式等概率抽取，不按热度加权。</li>
+    <li><b>从收藏抽</b>：只抽当前浏览器里星标收藏的游戏；收藏存在 localStorage，不离开本机，也不与他人共享。</li>
+    <li><b>为什么没有「猜你喜欢 / 从我的库里抽」</b>：这两项需要登录并绑定 Steam 账号、同步公开游戏库；本站不设账号体系，也不读取访问者的 Steam 资料。</li>
+    <li><b>价格口径</b>：卡片现价按顶栏所选区域显示；底部一行给出全球最低价区及与本区的价差（按抓取日折合人民币比较）。</li>
+  </ul>`;
+const RND_ICON = {
+  shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3.2c4.2 0 4.4 10 8.4 10H20M4 17h3.2c1.4 0 2.3-.9 3-2.2M13.2 8.2c.7-1 1.7-1.2 2.4-1.2H20M17 4l3 3-3 3M17 14l3 3-3 3"/></svg>',
+  star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="m12 3.6 2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 17l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/></svg>',
+};
+
+function newRandomSeed() {
+  return Math.floor(Math.random() * 2147483646) + 1;
+}
+
+function favIds() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(FAV_KEY) || '[]');
+    if (!Array.isArray(arr)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const v of arr) {
+      const n = Number(v);
+      if (Number.isInteger(n) && n > 0 && !seen.has(n)) { seen.add(n); out.push(n); }
+    }
+    return out.slice(0, 300);
+  } catch (e) { return []; }
+}
+
+function saveFavIds(list) {
+  try { localStorage.setItem(FAV_KEY, JSON.stringify(list.slice(0, 300))); } catch (e) { /* 隐私模式忽略 */ }
+}
+
+function syncFavUi() {
+  const set = new Set(favIds());
+  $$('[data-fav-id]').forEach((b) => {
+    const on = set.has(Number(b.dataset.favId));
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.setAttribute('title', on ? '已收藏（点击取消）' : '收藏（仅保存在本机浏览器）');
+  });
+  try { window.dispatchEvent(new CustomEvent('sl:fav-change', { detail: { count: set.size } })); } catch (e) { /* ignore */ }
+}
+
+// 星标收藏：全局事件代理（所有页面只绑一次）
+if (!window.__slFavBound) {
+  window.__slFavBound = true;
+  document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('[data-fav-id]') : null;
+    if (!b) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const id = Number(b.dataset.favId);
+    if (!Number.isInteger(id) || id <= 0) return;
+    const cur = favIds();
+    const on = !cur.includes(id);
+    saveFavIds(on ? [id].concat(cur) : cur.filter((x) => x !== id));
+    syncFavUi();
+    slToast(on ? '已收藏 · 可在「随机推荐 → 从收藏抽」里抽到它' : '已取消收藏');
+  });
+}
+
+function fmtRelease(s) {
+  const t = String(s || '');
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(t);
+  if (m) return `${m[1]} 年 ${Number(m[2])} 月 ${Number(m[3])} 日`;
+  const y = /^(\d{4})/.exec(t);
+  return y ? `${y[1]} 年` : '';
+}
+
+/** 随机推荐卡片：封面 + 折扣/在线/史低角标 + 星标收藏 + 标签 + 口碑日期 + 价格 + 最低价区价差 */
+function randomCard(item, opts = {}) {
+  const rg = opts.region || region();
+  const disc = Math.round(Number(item.discount) || 0);
+  const badge = item.isFree ? '<span class="discount-badge">免费</span>'
+    : (disc > 0 ? `<span class="discount-badge">-${disc}%</span>` : '');
+  const online = (item.players !== null && item.players !== undefined)
+    ? `<span class="rc-online">${esc(num(item.players))} 在线</span>` : '';
+  const low = item.atLow ? '<span class="rc-low">新史低</span>' : '';
+  const priceNow = item.isFree ? '免费' : money(item.priceLocal, item.currency);
+  const was = (!item.isFree && item.originalLocal && item.originalLocal > item.priceLocal)
+    ? `<span class="price-was">${esc(money(item.originalLocal, item.currency))}</span>` : '';
+  const tagList = (Array.isArray(item.tagItems) && item.tagItems.length ? item.tagItems.slice(0, 3) : (item.genres || []).slice(0, 3).map((g) => ({ name: g })));
+  const tagHtml = tagList.length
+    ? `<div class="rc-tags">${tagList.map((t) => `<span class="rc-tag">${esc(t.name)}</span>`).join('')}</div>` : '';
+  const reviews = [];
+  if (item.rating !== null && item.rating !== undefined && Number(item.rating) > 0) reviews.push(`${pct(item.rating)} 好评`);
+  if (item.reviewLabel) reviews.push(item.reviewLabel);
+  const rd = fmtRelease(item.releaseDate);
+  if (rd) reviews.push(rd);
+  let regionHtml = '';
+  const c = item.cheapest;
+  if (c) {
+    const base = regionShort(rg);
+    let cmp;
+    if (c.isBase) cmp = '<em class="rc-cmp base">当前区最低</em>';
+    else if (c.saveCny > 0) cmp = `<em class="rc-cmp save">比${esc(base)}区省 ${esc(cny(c.saveCny))}</em>`;
+    else if (c.diffCny < 0) cmp = `<em class="rc-cmp more">比${esc(base)}区贵 ${esc(cny(Math.abs(c.diffCny)))}</em>`;
+    else cmp = `<em class="rc-cmp base">与${esc(base)}区同价</em>`;
+    regionHtml = `<div class="rc-region">${regionFlag(c.region)}<span class="rc-region-name">${esc(regionName(c.region))}</span><span class="rc-region-price">${esc(cny(c.priceCny))}</span>${cmp}</div>`;
+  }
+  const favOn = !!(opts.favSet && opts.favSet.has(Number(item.appid)));
+  const href = BASE + '/' + item.url;
+  const delay = opts.delay ? ` style="--d:${opts.delay}ms"` : '';
+  return `
+  <article class="rcard rv"${delay}>
+    <div class="rcard-media">
+      ${item.header ? `<img loading="lazy" src="${esc(item.header)}" alt="${esc(item.title)}">` : ''}
+      ${badge}${online}${low}
+      <button class="rc-star${favOn ? ' on' : ''}" type="button" data-fav-id="${Number(item.appid)}" aria-pressed="${favOn ? 'true' : 'false'}" aria-label="收藏 ${esc(item.title)}" title="${favOn ? '已收藏（点击取消）' : '收藏（仅保存在本机浏览器）'}">${RND_ICON.star}</button>
+    </div>
+    <div class="rcard-body">
+      <a class="rc-title" href="${esc(href)}">${esc(item.title)}</a>
+      ${tagHtml}
+      ${reviews.length ? `<div class="rc-reviews">${reviews.map(esc).join(' <span class="dot">·</span> ')}</div>` : ''}
+      <div class="rc-price"><span class="price-now">${esc(priceNow)}</span>${was}</div>
+      ${regionHtml}
+    </div>
+  </article>`;
+}
+
+/** 首页「随机推荐」栏：4 张卡，「换一批」只换这一栏，不重载整页 */
+function initHomeRandom(cn) {
+  const grid = $('#hm-random-grid');
+  const btn = $('#hm-random-more');
+  if (!grid) return;
+  let seq = 0;
+  const loadOne = async () => {
+    const my = ++seq;
+    if (btn) { btn.disabled = true; btn.textContent = '换一批中…'; }
+    try {
+      const d = await api('random?region=' + encodeURIComponent(cn) + '&size=4&seed=' + newRandomSeed());
+      if (my !== seq) return;
+      const favSet = new Set(favIds());
+      grid.innerHTML = (d.items && d.items.length)
+        ? d.items.map((x, i) => randomCard(x, { delay: (i % 4) * 60, region: cn, favSet })).join('')
+        : '<div class="empty">暂无可抽取的游戏</div>';
+      initReveal(grid);
+    } catch (e) {
+      if (my !== seq) return;
+      grid.innerHTML = `<div class="empty">随机推荐暂不可用：${esc(e.message || '加载失败')}</div>`;
+    } finally {
+      if (my === seq && btn) { btn.disabled = false; btn.textContent = '换一批'; }
+    }
+  };
+  if (btn) btn.addEventListener('click', loadOne);
+  loadOne();
+}
+
+// ---- /random 页面 ----
+function randomInitState() {
+  const q = params();
+  const modeRaw = q.get('mode');
+  const seedRaw = Number(q.get('seed'));
+  return {
+    mode: modeRaw === 'type' || modeRaw === 'fav' ? modeRaw : 'all',
+    tags: parseIdListParam(q.get('tags'), RND_MAX_TAGS),
+    seed: Number.isInteger(seedRaw) && seedRaw > 0 && seedRaw <= 2147483647 ? seedRaw : newRandomSeed(),
+    offset: 0,
+    round: 1,
+    size: 24,
+  };
+}
+
+function randomQs(st) {
+  const qs = new URLSearchParams({
+    region: region(), mode: st.mode, size: String(st.size), seed: String(st.seed), offset: String(st.offset),
+  });
+  if (st.mode === 'type' && st.tags.length) {
+    qs.set('tags', st.tags.join(','));
+    qs.set('tagMode', 'all');
+  }
+  if (st.mode === 'fav') {
+    const ids = favIds();
+    if (ids.length) qs.set('ids', ids.join(','));
+  }
+  return qs.toString();
+}
+
+async function renderRandom(pre) {
+  const root = $('#sl-main');
+  if (!root) return;
+  const st = (pre && pre.randomState) || randomInitState();
+  let firstPre = pre && pre.randomState ? (pre.random || null) : null;
+  if (st.mode === 'type' && !st.tags.length) firstPre = null;
+  if (st.mode === 'fav' && !favIds().length) firstPre = null;
+
+  let seq = 0;
+  let busy = false;
+  let last = null;
+  let catalog = null;
+  let catalogPromise = null;
+  let catalogError = '';
+  let typeQuery = '';
+  let typeLimit = 60;
+
+  const skCards = Array.from({ length: 6 }, () => SK.card()).join('');
+  root.innerHTML = `
+  <div class="rnd-head">
+    <div class="section-head"><h2>随机推荐</h2><span class="sub">全站收录 <b id="rnd-pool-total">—</b> 款可抽 · 按口碑与热度加权 / 按类型 / 从收藏</span></div>
+    <div class="rnd-tabs" role="tablist" aria-label="随机来源">
+      <button type="button" class="rnd-tab" role="tab" data-rmode="all">全站随机</button>
+      <button type="button" class="rnd-tab" role="tab" data-rmode="type">随机类型</button>
+      <button type="button" class="rnd-tab" role="tab" data-rmode="fav">从收藏抽 <em data-fav-count>0</em></button>
+    </div>
+    <p class="rnd-note" id="rnd-note"></p>
+  </div>
+  <div class="rnd-bar panel">
+    <button type="button" class="rnd-shuffle" id="rnd-shuffle">${RND_ICON.shuffle}<span>换一批</span></button>
+    <span class="rnd-status" id="rnd-status">正在抽取…</span>
+    <button type="button" class="rnd-rules-btn" id="rnd-rules-btn" aria-expanded="false" aria-controls="rnd-rules">▸ 推荐规则</button>
+  </div>
+  <div class="rnd-rules panel" id="rnd-rules" hidden>${RND_RULES_HTML}</div>
+  <section class="rnd-type panel" id="rnd-type" hidden aria-label="按类型随机">
+    <div class="rnd-type-head">
+      <strong>按类型选择</strong>
+      <span class="rnd-type-hint">已选 <b id="rnd-type-count">0</b> 种 · 多选时需同时匹配所选类型 · 类型来自 Steam 社区标签</span>
+      <button type="button" class="sl-mini-btn" id="rnd-type-clear" disabled>清除</button>
+    </div>
+    <div class="rnd-type-selected" id="rnd-type-selected" hidden></div>
+    <div class="rnd-type-tools">
+      <input type="search" class="search-input" id="rnd-type-search" placeholder="搜索类型（中文 / 英文 / ID）…" aria-label="搜索类型">
+      <button type="button" class="sl-mini-btn" id="rnd-type-more" hidden>展开更多</button>
+    </div>
+    <div class="rnd-type-list" id="rnd-type-list"><span class="rnd-type-empty">正在获取 Steam 标签词典…</span></div>
+  </section>
+  <div class="grid cols-3 rnd-grid" id="rnd-grid" aria-live="polite">${skCards}</div>`;
+
+  const grid = $('#rnd-grid');
+  const shuffleBtn = $('#rnd-shuffle');
+  const statusEl = $('#rnd-status');
+
+  function setBusy(b) {
+    busy = b;
+    if (shuffleBtn) {
+      shuffleBtn.disabled = b;
+      shuffleBtn.classList.toggle('loading', b);
+    }
+  }
+
+  function updateStatus(d, override) {
+    if (!statusEl) return;
+    if (override) { statusEl.textContent = override; return; }
+    if (st.mode === 'type' && !st.tags.length) { statusEl.textContent = '请先选择类型'; return; }
+    if (st.mode === 'fav' && !favIds().length) { statusEl.textContent = '收藏为空 · 先在卡片上点星标收藏'; return; }
+    if (!d) { statusEl.textContent = ''; return; }
+    statusEl.textContent = `第 ${st.round} 轮 · 本批 ${d.items.length} 款 · 本轮还剩 ${d.remaining} 款`;
+  }
+
+  function syncUrl() {
+    try {
+      const p = new URLSearchParams();
+      const rq = params().get('region');
+      if (rq) p.set('region', rq);
+      if (st.mode !== 'all') p.set('mode', st.mode);
+      if (st.mode === 'type' && st.tags.length) p.set('tags', st.tags.join(','));
+      p.set('seed', String(st.seed));
+      history.replaceState(null, '', location.pathname + '?' + p.toString());
+    } catch (e) { /* ignore */ }
+  }
+
+  function renderTypePanel() {
+    const listEl = $('#rnd-type-list');
+    if (!listEl) return;
+    const selEl = $('#rnd-type-selected');
+    const cntEl = $('#rnd-type-count');
+    const clearBtn = $('#rnd-type-clear');
+    const moreBtn = $('#rnd-type-more');
+    if (cntEl) cntEl.textContent = String(st.tags.length);
+    if (clearBtn) clearBtn.disabled = !st.tags.length;
+    const names = new Map((catalog && catalog.tags ? catalog.tags : []).map((t) => [Number(t.id), t.name]));
+    if (selEl) {
+      selEl.hidden = !st.tags.length;
+      selEl.innerHTML = st.tags.map((id) => `<button type="button" class="rnd-sel-chip" data-rtype-remove="${id}" title="点击移除">${esc(names.get(id) || ('#' + id))} <span aria-hidden="true">×</span></button>`).join('');
+    }
+    if (!catalog) {
+      listEl.innerHTML = catalogError
+        ? `<span class="rnd-type-empty">类型词典加载失败（${esc(catalogError)}），可改用全站随机。</span>`
+        : '<span class="rnd-type-empty">正在获取 Steam 标签词典…</span>';
+      if (moreBtn) moreBtn.hidden = true;
+      return;
+    }
+    const stats = catalog.stats || {};
+    if (!stats.ready || !(Number(stats.taggedApps) > 0)) {
+      listEl.innerHTML = '<span class="rnd-type-empty">标签缓存尚未就绪，暂时不能按类型随机；全站随机不受影响。</span>';
+      if (moreBtn) moreBtn.hidden = true;
+      return;
+    }
+    const q = typeQuery.trim().toLowerCase();
+    const all = (catalog.tags || []).filter((t) => Number(t.count) > 0).filter((t) => !q
+      || String(t.name || '').toLowerCase().includes(q)
+      || String(t.en || '').toLowerCase().includes(q)
+      || String(t.id) === q);
+    const shown = all.slice(0, typeLimit);
+    listEl.innerHTML = shown.length ? shown.map((t) => {
+      const on = st.tags.includes(Number(t.id));
+      return `<button type="button" class="rnd-type-chip${on ? ' on' : ''}" data-rtype-id="${Number(t.id)}" aria-pressed="${on}">${esc(t.name)}<em>${esc(num(t.count))}</em></button>`;
+    }).join('') : `<span class="rnd-type-empty">${q ? `没有匹配「${esc(typeQuery)}」的类型` : '暂无可用类型'}</span>`;
+    if (moreBtn) {
+      moreBtn.hidden = all.length <= typeLimit;
+      moreBtn.textContent = `展开更多（还有 ${esc(num(Math.max(0, all.length - typeLimit)))} 个）`;
+    }
+  }
+
+  function ensureCatalog() {
+    renderTypePanel();
+    if (catalog || catalogPromise) return;
+    catalogPromise = loadTagCatalog(false)
+      .then((d) => { catalog = d; catalogError = ''; })
+      .catch((e) => { catalogError = (e && e.message) || '网络错误'; })
+      .finally(() => { catalogPromise = null; renderTypePanel(); });
+  }
+
+  function syncModeUi() {
+    $$('[data-rmode]', root).forEach((b) => {
+      const on = b.dataset.rmode === st.mode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    const typeBox = $('#rnd-type');
+    if (typeBox) typeBox.hidden = st.mode !== 'type';
+    const note = $('#rnd-note');
+    if (note) note.textContent = RND_NOTES[st.mode] || '';
+    const label = shuffleBtn ? shuffleBtn.querySelector('span') : null;
+    if (label) label.textContent = st.mode === 'type' ? '保留类型，换一批' : '换一批';
+    const fc = root.querySelector('[data-fav-count]');
+    if (fc) fc.textContent = String(favIds().length);
+  }
+
+  function resetDeck(newSeed) {
+    st.offset = 0;
+    if (newSeed) { st.seed = newRandomSeed(); st.round = 1; }
+    last = null;
+    firstPre = null;
+  }
+
+  async function load() {
+    const my = ++seq;
+    if (st.mode === 'type' && !st.tags.length) {
+      last = null;
+      grid.innerHTML = '<div class="empty rnd-empty">请在下方选择至少一种类型（可多选，多选时需同时具备），再抽取游戏。</div>';
+      updateStatus();
+      return;
+    }
+    if (st.mode === 'fav' && !favIds().length) {
+      last = null;
+      grid.innerHTML = '<div class="empty rnd-empty">还没有收藏。在任意随机卡片上点击星标收藏游戏，再回到这里从收藏里抽。</div>';
+      updateStatus();
+      return;
+    }
+    setBusy(true);
+    try {
+      let d = null;
+      const p = firstPre;
+      firstPre = null;
+      if (p) { try { d = await p; } catch (e) { d = null; } }
+      if (!d || !Array.isArray(d.items)) d = await api('random?' + randomQs(st));
+      if (my !== seq) return;
+      last = d;
+      if (st.mode === 'all' && d.total !== undefined) {
+        const pt = $('#rnd-pool-total');
+        if (pt) pt.textContent = num(d.total);
+      }
+      const favSet = new Set(favIds());
+      grid.innerHTML = d.items.length
+        ? d.items.map((x, i) => randomCard(x, { delay: (i % 3) * 50, region: d.region || region(), favSet })).join('')
+        : `<div class="empty rnd-empty">${st.mode === 'fav' ? '收藏里的游戏不在当前区在售（或不在本站收录范围），换个区再试。' : '没有符合条件的游戏，换个类型再试。'}</div>`;
+      initReveal(grid);
+      updateStatus(d);
+      syncUrl();
+    } catch (e) {
+      if (my !== seq) return;
+      grid.innerHTML = `<div class="error">随机推荐加载失败：${esc(e.message || '请稍后再试')}</div>`;
+      updateStatus(null, '加载失败');
+    } finally {
+      if (my === seq) setBusy(false);
+    }
+  }
+
+  function setMode(m) {
+    if (st.mode === m) return;
+    st.mode = m;
+    resetDeck(true);
+    syncModeUi();
+    if (m === 'type') ensureCatalog();
+    load();
+  }
+
+  function toggleType(id) {
+    if (!Number.isInteger(id) || id <= 0) return;
+    if (st.tags.includes(id)) st.tags = st.tags.filter((x) => x !== id);
+    else if (st.tags.length < RND_MAX_TAGS) st.tags = st.tags.concat(id);
+    else { slToast(`最多同时选择 ${RND_MAX_TAGS} 种类型`); return; }
+    renderTypePanel();
+    resetDeck(true);
+    if (st.mode === 'type') load(); else syncUrl();
+  }
+
+  root.addEventListener('click', (e) => {
+    const modeBtn = e.target.closest('[data-rmode]');
+    if (modeBtn) { setMode(modeBtn.dataset.rmode); return; }
+    const chip = e.target.closest('[data-rtype-id]');
+    if (chip) { toggleType(Number(chip.dataset.rtypeId)); return; }
+    const rm = e.target.closest('[data-rtype-remove]');
+    if (rm) { toggleType(Number(rm.dataset.rtypeRemove)); return; }
+    if (e.target.closest('#rnd-type-clear')) {
+      if (st.tags.length) {
+        st.tags = [];
+        renderTypePanel();
+        resetDeck(true);
+        if (st.mode === 'type') load(); else syncUrl();
+      }
+      return;
+    }
+    if (e.target.closest('#rnd-type-more')) { typeLimit += 120; renderTypePanel(); }
+  });
+
+  const rulesBtn = $('#rnd-rules-btn');
+  const rulesBox = $('#rnd-rules');
+  if (rulesBtn && rulesBox) {
+    rulesBtn.addEventListener('click', () => {
+      const open = rulesBox.hidden;
+      rulesBox.hidden = !open;
+      rulesBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      rulesBtn.textContent = (open ? '▾' : '▸') + ' 推荐规则';
+    });
+  }
+
+  if (shuffleBtn) {
+    shuffleBtn.addEventListener('click', () => {
+      if (busy) return;
+      if (st.mode === 'type' && !st.tags.length) { slToast('请先在上方选择至少一种类型'); return; }
+      if (st.mode === 'fav' && !favIds().length) { slToast('还没有收藏：先点卡片上的星标收藏游戏'); return; }
+      if (last && last.remaining > 0) {
+        st.offset = last.offset + last.size;
+      } else {
+        st.round += 1;
+        st.seed = newRandomSeed();
+        st.offset = 0;
+        firstPre = null;
+      }
+      load();
+    });
+  }
+
+  const searchEl = $('#rnd-type-search');
+  if (searchEl) {
+    let composing = false;
+    searchEl.addEventListener('compositionstart', () => { composing = true; });
+    searchEl.addEventListener('compositionend', () => { composing = false; typeQuery = searchEl.value; typeLimit = 60; renderTypePanel(); });
+    searchEl.addEventListener('input', () => {
+      if (composing) return;
+      typeQuery = searchEl.value;
+      typeLimit = 60;
+      renderTypePanel();
+    });
+  }
+
+  const onFavChange = () => {
+    const fc = root.querySelector('[data-fav-count]');
+    if (fc) fc.textContent = String(favIds().length);
+    if (st.mode === 'fav' && !busy) {
+      resetDeck(true);
+      load();
+    }
+  };
+  window.addEventListener('sl:fav-change', onFavChange);
+
+  syncModeUi();
+  if (st.mode === 'type') ensureCatalog();
+  await load();
+  root.removeAttribute('aria-busy');
+}
+
+// ---------------------------------------------------------------------------
 // 启动：先并行发起「页面首屏 API」与「/api/meta」，不再串行等 meta 回来才去拉页面数据
 // ---------------------------------------------------------------------------
 (async function boot() {
@@ -2525,6 +3030,7 @@ async function renderPost(pre) {
     else if (PAGE === 'game') await renderGame(pre);
     else if (PAGE === 'news') await renderNews(pre);
     else if (PAGE === 'post') await renderPost(pre);
+    else if (PAGE === 'random') await renderRandom(pre);
   } catch (e) {
     main.innerHTML = `<div class="error">页面渲染失败：${esc(e.message)}</div>`;
   }
