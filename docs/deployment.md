@@ -26,13 +26,14 @@ See [API protection](architecture/api-protection.md) for what this does and does
 
 ## Linux with systemd
 
-The [service template](../deploy/systemd/steamlive.service) expects the code in `/opt/steamlive` and Node.js at `/usr/bin/node`.
+The [service template](../deploy/systemd/steamlive.service) expects the code in `/opt/steamlive` and Bun at `/usr/local/bin/bun`.
 
-1. Create the service account, the code directory and the writable directories:
+1. Create the service account, the code directory, workspace links and writable directories:
 
    ```sh
    sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin steamlive
    sudo git clone https://github.com/steamplus-kit/steamlive-site.git /opt/steamlive
+   sudo -u steamlive /usr/local/bin/bun install --frozen-lockfile --cwd /opt/steamlive
    sudo install -d -o steamlive -g steamlive /opt/steamlive/data /opt/steamlive/logs
    ```
 
@@ -63,7 +64,7 @@ To store data elsewhere, set `STEAMLIVE_DATA_DIR` and update `ReadWritePaths` in
 
 ## Windows
 
-1. Put the code in a directory such as `D:\apps\steamlive`, and create `.env` there from `.env.example`.
+1. Put the code in a directory such as `D:\apps\steamlive`, run `bun install --frozen-lockfile`, and create `.env` there from `.env.example`.
 2. Register a startup task from an elevated PowerShell in that directory. Add `-WhatIf` to preview it:
 
    ```powershell
@@ -76,7 +77,7 @@ To store data elsewhere, set `STEAMLIVE_DATA_DIR` and update `ReadWritePaths` in
    Start-ScheduledTask -TaskName "SteamLive-App"
    ```
 
-The task runs as `SYSTEM`. Restrict access to `.env`, because it holds the secrets. To run without a task, use `scripts\start.cmd`.
+The task runs as `SYSTEM`. Restrict access to `.env`, because it holds the secrets. To run without a task, use `apps\web\scripts\start.cmd`.
 
 ## Reverse proxy
 
@@ -96,11 +97,11 @@ For IIS with ARR and URL Rewrite, match `^steamlive(/.*)?$` and rewrite to `http
 
 ## Weekly roundup posts
 
-Schedule `scripts/weekly-digest.mjs` once a week. It skips a week it has already handled. On Linux, edit the service user's schedule with `sudo crontab -u steamlive -e`:
+Schedule `apps/web/scripts/weekly-digest.mjs` once a week. It skips a week it has already handled. On Linux, edit the service user's schedule with `sudo crontab -u steamlive -e`:
 
 ```cron
 STEAMLIVE_ENV_FILE=/etc/steamlive/steamlive.env
-15 14 * * 0 cd /opt/steamlive && /usr/bin/node scripts/weekly-digest.mjs >> logs/weekly-digest.log 2>&1
+15 14 * * 0 cd /opt/steamlive && /usr/local/bin/bun apps/web/scripts/weekly-digest.mjs >> logs/weekly-digest.log 2>&1
 ```
 
 Scripts do not read the systemd environment file by themselves, so keep the first line. On Windows, create a weekly task that runs the script from the site directory.

@@ -13,12 +13,11 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'bun:sqlite';
+import { ROOT_DIR } from './config.mjs';
 import tags from './tags.mjs';
 
-const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DEFAULT_DATA_DIR = path.resolve(process.env.STEAMLIVE_DATA_DIR || path.join(PROJECT_ROOT, 'data'));
+const DEFAULT_DATA_DIR = path.resolve(process.env.STEAMLIVE_DATA_DIR || path.join(ROOT_DIR, 'data'));
 const DEFAULT_FILE = path.resolve(process.env.STEAMLIVE_DB || path.join(DEFAULT_DATA_DIR, 'steamlive.sqlite'));
 const DEFAULT_HUB_FILE = path.resolve(process.env.STEAMLIVE_HUB_DB || path.join(DEFAULT_DATA_DIR, 'hub.sqlite'));
 
@@ -32,7 +31,7 @@ const idxState = new Map();
 function open(file) {
     if (_db && _file === file) return _db;
     close();
-    _db = new DatabaseSync(file);
+    _db = new Database(file);
     _file = file;
     idxState.delete(file);
     return _db;
@@ -115,7 +114,7 @@ function openHub(file) {
     closeHub();
     if (!f || !fs.existsSync(f)) return null;
     try {
-        _hub = new DatabaseSync(f, { readOnly: true });
+        _hub = new Database(f, { readonly: true });
         _hubFile = f;
     } catch (e) {
         _hub = null;
@@ -1078,6 +1077,12 @@ function pricedLocked(db) {
 function hubStamp() {
     const f = _hubFile || DEFAULT_HUB_FILE;
     const parts = [];
+    if (_hub) {
+        try {
+            const dv = _hub.prepare('PRAGMA data_version').get();
+            if (dv && dv.data_version !== undefined) parts.push('dv:' + dv.data_version);
+        } catch (e) { /* ignore */ }
+    }
     for (const p of [f, f + '-wal']) {
         try {
             const st = fs.statSync(p);

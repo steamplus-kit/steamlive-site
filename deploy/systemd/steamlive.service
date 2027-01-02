@@ -10,7 +10,7 @@ Group=steamlive
 WorkingDirectory=/opt/steamlive
 EnvironmentFile=-/etc/steamlive/steamlive.env
 Environment=NODE_ENV=production
-ExecStart=/usr/bin/node server.mjs
+ExecStart=/usr/local/bin/bun apps/web/server.mjs
 Restart=always
 RestartSec=5
 TimeoutStopSec=15

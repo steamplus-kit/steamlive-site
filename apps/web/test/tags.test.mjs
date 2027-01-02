@@ -1,25 +1,25 @@
 /**
- * SteamLive 社区标签筛选与折扣率筛选测试（零外部网络，node --test）
+ * SteamLive 社区标签筛选与折扣率筛选测试（零外部网络，bun test）
  * 覆盖：URL 切批与解析、WAL 边车库 SQL 筛选（AND/OR/排除/精选组）、折扣率区间与史低筛选、
  * HTTP 接口 /api/tags 与 /api/deals、后台同步器「失败不写负缓存 + 重试恢复」语义。
  */
-import { test } from 'node:test';
+import { test, afterAll } from 'bun:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { Database } from 'bun:sqlite';
 import { spawn } from 'node:child_process';
-import { pathToFileURL, fileURLToPath } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import store from '@steamlive/core/store';
+import tags from '@steamlive/core/tags';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.dirname(HERE);
-const store = (await import(pathToFileURL(path.join(ROOT, 'lib/store.mjs')).href)).default;
-const tags = (await import(pathToFileURL(path.join(ROOT, 'lib/tags.mjs')).href)).default;
+const APP_ROOT = path.dirname(HERE);
 
 function makeFixtureDb(dir) {
     const dbFile = path.join(dir, 'steamlive.sqlite');
-    const db = new DatabaseSync(dbFile);
+    const db = new Database(dbFile);
     db.exec(`
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 INSERT INTO meta VALUES ('last_run_iso', '2027-01-01T00:00:00Z');
@@ -180,7 +180,7 @@ test('随机推荐（按类型）：默认任一类型 OR、可切全部满足 A
     const ndDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sl-rnd-disc-'));
     const ndFile = path.join(ndDir, 'nd.sqlite');
     fs.copyFileSync(FIX_DB, ndFile);
-    const w = new DatabaseSync(ndFile);
+    const w = new Database(ndFile);
     w.prepare('UPDATE price SET discount_pct=0 WHERE appid=102').run();
     w.close();
     const nd = store.randomPicks(store.open(ndFile), { region: 'cn', mode: 'type', seed: 11, size: 24, tags: '1695' });
@@ -212,12 +212,12 @@ test('game 详情与 appidsMatchingTagFilter 集合查询', () => {
 
 function startTagServer(port, extraEnv = {}) {
     const child = spawn(process.execPath, [
-        path.join(ROOT, 'server.mjs'),
+        path.join(APP_ROOT, 'server.mjs'),
         `--port=${port}`, '--host=127.0.0.1', '--base=/steamlive',
         `--db=${FIX_DB}`, '--hub=' + path.join(tmp, 'no-hub.sqlite'), `--tagsDb=${FIX_TAGS}`,
         '--cacheTtl=1', '--noWarm=1',
     ], {
-        cwd: ROOT,
+        cwd: APP_ROOT,
         env: {
             ...process.env,
             STEAMLIVE_NO_DOTENV: '1',
@@ -325,4 +325,11 @@ test('同步器：成功批次入库、失败批次不写负缓存、重试可�
     assert.equal(db.prepare('SELECT COUNT(*) c FROM tag_app_state WHERE appid=?').get(badAppid).c, 1);
     assert.ok(calls.some((p) => p.includes('GetLocalizedNameForTags')) || calls.some((p) => p.includes('GetItems')));
     tags.closeTags(syncTagsFile);
+    fs.rmSync(syncDir, { recursive: true, force: true });
+});
+
+afterAll(() => {
+    try { store.close(); } catch (e) { /* ignore */ }
+    try { tags.closeTags(); } catch (e) { /* ignore */ }
+    fs.rmSync(tmp, { recursive: true, force: true });
 });

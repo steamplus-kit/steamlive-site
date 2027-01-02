@@ -18,7 +18,7 @@ The site is ready only when all required tables exist.
 | `free_game`, `upcoming` | Free and upcoming games on the home page | No |
 | `post` | Roundup posts, created by this repository | No |
 
-This repository has no collector schema file. The fixtures in [`test/api.test.mjs`](../../test/api.test.mjs) show the columns the queries expect.
+This repository has no collector schema file. The fixtures in [`apps/web/test/api.test.mjs`](../../apps/web/test/api.test.mjs) show the columns the queries expect.
 
 The optional hub database supplies the region-locked list, extra game details and external historical lows. Without it, the locked page lists only games priced elsewhere but absent from the China region.
 

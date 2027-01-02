@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  A self-hosted website for Steam deals, regional prices and region-locked games. It runs on Node.js and SQLite with no npm dependencies. See it live at <a href="https://steamvault.cn/">steamvault.cn</a>.
+  A self-hosted website for Steam deals, regional prices and region-locked games. It runs on Bun and SQLite as a workspace monorepo with no third-party npm dependencies. See it live at <a href="https://steamvault.cn/">steamvault.cn</a>.
 </p>
 
 SteamLive displays data and does not collect it. A separate collector, not included here, must fill the SQLite database described in [Read model](docs/architecture/read-model.md).
@@ -27,13 +27,14 @@ The interface is in Simplified Chinese.
 
 ## Run locally
 
-You need Node.js 22.5 or later. There is nothing to install or build.
+You need Bun 1.2 or later. There are no third-party packages to download or build steps to run.
 
-1. Get the code and create a configuration file:
+1. Get the code, link the local workspaces and create a configuration file:
 
    ```sh
    git clone https://github.com/steamplus-kit/steamlive-site.git
    cd steamlive-site
+   bun install
    cp .env.example .env
    ```
 
@@ -41,7 +42,7 @@ You need Node.js 22.5 or later. There is nothing to install or build.
 3. Start the server from the repository root:
 
    ```sh
-   node server.mjs
+   bun run start
    ```
 
 4. Open <http://127.0.0.1:19001/steamlive/>.
@@ -71,11 +72,11 @@ Keep secrets in `.env` or the environment, because other local users can read co
 Run these from the repository root. `--dryRun` previews a post without publishing it.
 
 ```sh
-node scripts/make-digest.mjs --list-themes
-node scripts/make-digest.mjs --theme=under10 --dryRun
-node scripts/weekly-digest.mjs --dryRun
-node scripts/export-games-jsonl.mjs --out=./dist/games.jsonl.gz
-node scripts/sync-tags.mjs --scope=deals
+bun apps/web/scripts/make-digest.mjs --list-themes
+bun apps/web/scripts/make-digest.mjs --theme=under10 --dryRun
+bun apps/web/scripts/weekly-digest.mjs --dryRun
+bun apps/web/scripts/export-games-jsonl.mjs --out=./dist/games.jsonl.gz
+bun apps/web/scripts/sync-tags.mjs --scope=deals
 ```
 
 The first three list themes, create one roundup and create the weekly set. The fourth exports every game as compressed NDJSON. `sync-tags.mjs` pre-populates or refreshes the Steam community tag cache (`--scope=all` also covers non-discounted games); the server also refreshes tags in the background on startup and on a schedule.
@@ -91,7 +92,7 @@ The first three list themes, create one roundup and create the weekly set. The f
 Run the tests from the repository root. They use temporary databases and never touch real data.
 
 ```sh
-npm test
+bun test
 ```
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing code and [AGENTS.md](AGENTS.md) for working rules. Report bugs and ideas in [GitHub Issues](https://github.com/steamplus-kit/steamlive-site/issues).

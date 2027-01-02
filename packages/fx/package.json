@@ -1,0 +1,12 @@
+{
+  "name": "@steamlive/fx",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Dual-anchor FX engine and wallet top-up quote evaluation shared across SteamLive",
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./fx-core": "./src/fx-core.lib.js",
+    "./topup-quote": "./src/topup-quote.lib.js"
+  }
+}

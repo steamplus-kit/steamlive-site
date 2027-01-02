@@ -1,29 +1,25 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /**
  * 手动预热 / 刷新 Steam 社区标签缓存（独立于站点进程，边车库 WAL 支持在线并发读）。
  *
  * 用法：
- *   node scripts/sync-tags.mjs [--scope=deals|all] [--limit=N] [--db=...] [--tagsDb=...]
+ *   bun apps/web/scripts/sync-tags.mjs [--scope=deals|all] [--limit=N] [--db=...] [--tagsDb=...]
  *
  *   --scope=deals（默认）：只同步当前打折游戏（折扣中心标签筛选最快就绪）
  *   --scope=all          ：同步全部折扣游戏 + game 表游戏（覆盖更广游戏库）
  */
-import store from '../lib/store.mjs';
-import tags from '../lib/tags.mjs';
+import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import store from '@steamlive/core/store';
+import tags from '@steamlive/core/tags';
+import { resolveConfig } from '@steamlive/core/config';
 
 const args = Object.fromEntries(process.argv.slice(2).map((a) => {
     const m = a.match(/^--([^=]+)(?:=(.*))?$/);
     return m ? [m[1], m[2] === undefined ? '1' : m[2]] : [a, '1'];
 }));
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const dataDir = args.dataDir || process.env.STEAMLIVE_DATA_DIR || path.join(ROOT, 'data');
-const dbFile = path.resolve(String(args.db || process.env.STEAMLIVE_DB || path.join(dataDir, 'steamlive.sqlite')));
-const hubFile = path.resolve(String(args.hub || process.env.STEAMLIVE_HUB_DB || path.join(dataDir, 'hub.sqlite')));
-const tagsDbFile = path.resolve(String(args.tagsDb || process.env.STEAMLIVE_TAGS_DB || path.join(path.dirname(dbFile), 'steamlive-tags.sqlite')));
-const cfg = { DB_FILE: dbFile, HUB_FILE: hubFile, TAGS_DB: tagsDbFile };
+const cfg = resolveConfig(args);
 const scope = args.scope === 'all' ? 'all' : 'deals';
 const limit = args.limit ? Math.max(1, Number(args.limit) || 0) : 0;
 
