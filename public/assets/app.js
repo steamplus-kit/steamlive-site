@@ -1504,21 +1504,49 @@ function renderHomeSkeleton(data) {
       </div>
     </section>`;
 
-  // ---- 右列：今日最大折扣 + 折扣力度分布 ----
+    if (!window.__slTopArtErrBound) {
+    window.__slTopArtErrBound = true;
+    document.addEventListener('error', (e) => {
+      const img = e.target;
+      if (img && img.classList && img.classList.contains('td-art')) {
+        const fb = img.dataset.fallback;
+        if (fb && img.src !== fb) img.src = fb;
+        else img.style.display = 'none';
+      }
+    }, true);
+  }
+// ---- 右列：今日最大折扣（全幅封面海报卡）+ 折扣力度分布 ----
+  const updLabel = (() => {
+    const t = Date.parse(s.lastRun || '');
+    if (!Number.isFinite(t)) return (s.lastRun ? ago(s.lastRun) + ' 更新' : '');
+    const dt = new Date(t);
+    const p2 = (n) => String(n).padStart(2, '0');
+    return `${p2(dt.getMonth() + 1)}/${p2(dt.getDate())} 更新`;
+  })();
+  const topDisc = top ? Math.round(Number(top.discount) || 0) : 0;
+  const topMeta = top ? [
+    (top.genres || []).slice(0, 2).join(' · ') || '特惠',
+    top.discountEnd ? '剩 ' + fromNow(top.discountEnd) : '',
+  ].filter(Boolean).join(' · ') : '';
   const topPanel = top ? `
-    <section class="side-panel rv" style="--d:90ms">
-      <span class="sp-head"><span class="dotlive"></span>今日最大折扣 <span class="rt">${esc(ago(s.lastRun))} 更新</span></span>
-      <a class="topdeal" href="${esc(BASE + '/' + top.url)}">
-        <div class="td-row">
-          <div class="td-off">-${Math.round(top.discount)}%</div>
+    <section class="side-panel topdeal-panel rv" style="--d:90ms">
+      <a class="topdeal" href="${esc(BASE + '/' + top.url)}" title="${esc(top.title)} · ${esc(topMeta)}" aria-label="今日最大折扣：${esc(top.title)}，-${topDisc}%">
+        <div class="td-bg" aria-hidden="true">
+          ${top.appid ? `<img class="td-art" src="https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${Number(top.appid)}/library_hero.jpg" data-fallback="${esc(top.header || '')}" alt="" fetchpriority="high">` : (top.header ? `<img class="td-art" src="${esc(top.header)}" alt="" fetchpriority="high">` : '')}
+        </div>
+        <div class="td-veil" aria-hidden="true"></div>
+        <div class="td-top">
+          <span class="td-badge">${ICON.flame}<span>今日最大折扣</span></span>
+          ${updLabel ? `<span class="td-date">${esc(updLabel)}</span>` : ''}
+        </div>
+        <div class="td-body">
+          <div class="td-off">-${topDisc}%</div>
           <div class="td-info">
             <div class="td-name">${esc(top.title)}</div>
-            <div class="td-meta">${esc((top.genres || []).slice(0, 2).join(' · ') || '特惠')}${top.discountEnd ? ' · 剩 ' + esc(fromNow(top.discountEnd)) : ''}</div>
-            <div class="td-price"><span class="td-now">${esc(money(top.priceLocal, top.currency))}</span><span class="td-was">${esc(money(top.originalLocal, top.currency))}</span></div>
+            <div class="td-price"><span class="td-now">${esc(money(top.priceLocal, top.currency))}</span>${top.originalLocal ? `<span class="td-was">${esc(money(top.originalLocal, top.currency))}</span>` : ''}</div>
           </div>
-          ${top.header ? `<img class="td-thumb" src="${esc(top.header)}" alt="" loading="lazy">` : ''}
+          <span class="td-more">查看详情 →</span>
         </div>
-        <span class="td-more">查看详情 →</span>
       </a>
     </section>` : '';
 

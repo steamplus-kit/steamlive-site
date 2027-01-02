@@ -1822,3 +1822,111 @@ a.side-link.on::after { opacity: .8; }
 @media (prefers-reduced-motion: reduce) {
   .side-drawer { transition: none; }
 }
+
+
+/* ===========================================================================
+   首页「今日最大折扣」海报卡：全幅游戏封面 + 暗角渐变 + 琥珀徽章 + 荧光绿折扣大字
+   ---------------------------------------------------------------------------
+   · 选择器统一加 .side-panel.topdeal-panel 前缀（specificity ≥ 0,4,0），覆盖后加载的 theme.css 规则
+   · 卡片本身即 <a> 链接（内部不嵌套 <a>），底部深色渐变保证文字在任意封面上可读
+   =========================================================================== */
+.side-panel.topdeal-panel {
+  padding: 0; overflow: hidden; border-radius: 18px;
+  background: #0c1522; border: 1px solid var(--line);
+  box-shadow: var(--shadow), 0 0 0 1px rgba(82, 232, 164, .06);
+  display: flex; flex-direction: column; flex: 1.05; min-width: 0;
+  transition: transform .2s ease, box-shadow .25s ease, border-color .2s ease;
+}
+.side-panel.topdeal-panel:hover { border-color: rgba(82, 232, 164, .42); box-shadow: 0 14px 36px rgba(0, 0, 0, .42), 0 0 22px rgba(82, 232, 164, .12); }
+.side-panel.topdeal-panel::after { display: none !important; }
+
+.side-panel.topdeal-panel .topdeal {
+  position: relative; display: flex; flex-direction: column; justify-content: space-between;
+  flex: 1; min-height: 202px; margin: 0; padding: 13px 16px 15px;
+  gap: 12px; color: #f8fafc; text-decoration: none; overflow: hidden; isolation: isolate;
+}
+.side-panel.topdeal-panel .topdeal:hover { color: #f8fafc; text-decoration: none; }
+
+.side-panel.topdeal-panel .td-bg {
+  position: absolute; inset: 0; z-index: -2; overflow: hidden; background: linear-gradient(135deg, #10233a, #0b1522);
+}
+.side-panel.topdeal-panel .td-bg img {
+  display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 36%;
+  transform: scale(1.02); transition: transform .55s ease, filter .3s ease; filter: saturate(1.05);
+}
+.side-panel.topdeal-panel .topdeal:hover .td-bg img { transform: scale(1.08); filter: saturate(1.12); }
+.side-panel.topdeal-panel .td-veil {
+  position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(7, 12, 20, .36) 0%, rgba(7, 12, 20, .12) 36%, rgba(7, 12, 20, .68) 70%, rgba(7, 12, 20, .95) 100%),
+    linear-gradient(90deg, rgba(7, 12, 20, .38) 0%, rgba(7, 12, 20, .05) 60%);
+}
+
+.side-panel.topdeal-panel .td-top { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.side-panel.topdeal-panel .td-badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 10px 4px 8px; border-radius: 999px;
+  background: rgba(28, 22, 8, .78); border: 1px solid rgba(251, 191, 36, .46);
+  color: #fcd34d; font-size: 11.5px; font-weight: 700; line-height: 1.2; letter-spacing: .01em;
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .25); white-space: nowrap;
+}
+.side-panel.topdeal-panel .td-badge svg { width: 14px; height: 14px; color: #fbbf24; flex: none; }
+.side-panel.topdeal-panel .td-date {
+  padding: 4px 9px; border-radius: 999px;
+  background: rgba(10, 16, 26, .72); border: 1px solid rgba(255, 255, 255, .16);
+  color: #e5edf5; font-size: 11px; font-weight: 600; line-height: 1.2;
+  font-variant-numeric: tabular-nums; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  white-space: nowrap;
+}
+
+.side-panel.topdeal-panel .td-body {
+  position: relative; display: flex; align-items: flex-end; gap: 12px; margin-top: auto;
+}
+.side-panel.topdeal-panel .topdeal .td-off {
+  flex: none; margin: 0; padding: 0; border: 0;
+  background: none; -webkit-background-clip: unset; background-clip: unset; clip-path: none; filter: none;
+  color: #4ee59b; font-family: var(--font-mono); font-size: clamp(36px, 3.4vw, 46px); font-weight: 800; line-height: .96; letter-spacing: -.04em;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, .55), 0 0 22px rgba(78, 229, 155, .28);
+  font-variant-numeric: tabular-nums;
+}
+.side-panel.topdeal-panel .td-info { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 4px; }
+.side-panel.topdeal-panel .topdeal .td-name {
+  color: #f8fafc; font-size: 15px; font-weight: 700; line-height: 1.3; letter-spacing: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 8px rgba(0, 0, 0, .75);
+}
+.side-panel.topdeal-panel .topdeal .td-price { display: flex; align-items: baseline; gap: 7px; margin: 0; flex-wrap: wrap; }
+.side-panel.topdeal-panel .topdeal .td-now {
+  color: #ffffff; font-family: inherit; font-size: 17px; font-weight: 800; line-height: 1.15;
+  font-variant-numeric: tabular-nums; text-shadow: 0 1px 8px rgba(0, 0, 0, .7);
+}
+.side-panel.topdeal-panel .topdeal .td-was {
+  color: rgba(226, 232, 240, .62); font-family: inherit; font-size: 12px; text-decoration: line-through; line-height: 1.2;
+}
+.side-panel.topdeal-panel .topdeal .td-more {
+  margin: 0 0 1px auto; flex: none; align-self: flex-end;
+  color: #45d8f0; font-family: inherit; font-size: 12.5px; font-weight: 700; letter-spacing: 0; line-height: 1.2;
+  white-space: nowrap; text-shadow: 0 1px 10px rgba(0, 0, 0, .7);
+  transition: color .15s ease, transform .15s ease;
+}
+.side-panel.topdeal-panel .topdeal:hover .td-more { color: #7de8ff; transform: translateX(2px); }
+
+/* 平板（681–1080px）：首页改为单列后，右侧两张卡并排，最大折扣海报仍保持舒展比例 */
+@media (min-width: 681px) and (max-width: 1080px) {
+  .home-hero .hero-side { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: 14px; align-items: stretch; }
+  .side-panel.topdeal-panel .topdeal { min-height: 216px; }
+}
+
+@media (max-width: 680px) {
+  .side-panel.topdeal-panel { border-radius: 15px; }
+  .side-panel.topdeal-panel .topdeal { min-height: 194px; padding: 12px 14px 14px; }
+  .side-panel.topdeal-panel .td-off { font-size: 40px; }
+  .side-panel.topdeal-panel .td-more { font-size: 12px; }
+}
+
+@media (max-width: 380px) {
+  .side-panel.topdeal-panel .topdeal { min-height: 206px; }
+  .side-panel.topdeal-panel .td-body { flex-wrap: wrap; row-gap: 6px; column-gap: 10px; }
+  .side-panel.topdeal-panel .td-off { font-size: 36px; }
+  .side-panel.topdeal-panel .topdeal .td-more { flex-basis: 100%; text-align: right; margin-top: 1px; }
+}
